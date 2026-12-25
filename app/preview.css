@@ -22,6 +22,7 @@
 
 .dp { position: relative; white-space: pre-wrap; overflow-wrap: break-word; text-decoration-skip-ink: none; }
 .dp.tops img { vertical-align: top; }
+.dp img.edged { outline: .5pt solid #b4bac8; outline-offset: -.25pt; } /* the same colour is in docx.js, and pdf.js draws it */
 .dp .mark { position: absolute; }
 .dp .dot { font-size: 14pt; line-height: 1; }
 .dp .ring { font-size: 8pt; line-height: 2; }
@@ -36,7 +37,7 @@
 @page report { size: A4; margin: 0; }
 @media print {
   body { display: block; background: none; min-height: 0; }
-  .side, .bar, .actions, .sheet, dialog, #pageCount { display: none !important; }
+  .side, .bar, .actions, .sheet, dialog, #pageCount, #checks { display: none !important; }
   main, #preview { display: block !important; margin: 0 !important; padding: 0 !important; max-width: none; position: static !important; height: auto !important; overflow: visible !important; }
   .frame { width: var(--w); height: var(--h); margin: 0; box-shadow: none; overflow: hidden; break-after: page; }
   .frame.report { page: report; }

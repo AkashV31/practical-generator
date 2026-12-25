@@ -12,13 +12,14 @@
   // "Visually clean": narrower margins, and the college banner in its own shape across the text, a quarter inch down. The space for
   // text is a little lower than in the usual pages but wider. `banner` is its distance from the top of the page.
   const CLEAN_PAGES = {
-    practical: { w: 12240, h: 15840, top: 2090, right: 720, bottom: 580, left: 720, header: 144, footer: 120, colRight: 720, banner: 360 },
-    report: { w: 11909, h: 16834, top: 2050, right: 900, bottom: 1037, left: 900, header: 230, footer: 432, colRight: 900, banner: 360 },
+    practical: { w: 12240, h: 15840, top: 2190, right: 720, bottom: 580, left: 720, header: 144, footer: 120, colRight: 720, banner: 360 },
+    report: { w: 11909, h: 16834, top: 2110, right: 900, bottom: 1037, left: 900, header: 230, footer: 432, colRight: 900, banner: 360 },
   };
   // Word keeps text above the footer, which is an empty line in practicals, so that has to fit in the bottom margin.
   const BANNER_SHAPE = 2394 / 362; // width / height of the picture; the college template squeezes it
   const sheetOf = (d) => (d.clean ? CLEAN_PAGES : PAGES)[kindOf(d)];
   const FOOTER = 'Department of Artificial Intelligence & Data Science  |  TCET';
+  const EDGE = 'B4BAC8'; // the thin line around pictures in "Visually clean"
   const SHORT_FILE = 6; // lines; these stay in one column and are never split across pages
   // Point sizes in the college format. Each practical or report can override them.
   const SIZES = {
@@ -98,7 +99,7 @@
 
   const isCompact = (d) => d.compact !== false;
   // "Visually clean": how far spacing may open up to fill the pages, at step.loose = 1. Sizes set by hand are kept.
-  const LOOSEST = { line: 1.3, code: 1.2, after: 80, itemAfter: 40, before: 220, marks: 1.4, rules: 4 / 3 };
+  const LOOSEST = { line: 1.3, code: 1.2, after: 80, itemAfter: 40, before: 220, minor: 90, cell: 80, marks: 1.4, rules: 4 / 3 };
   // With "Fewer pages", text starts on the line of its heading. Practicals do so unless told not to, reports only if asked.
   const besideOf = (d) => d.beside ?? kindOf(d) === 'practical';
 
@@ -131,6 +132,7 @@
     const inUse = (part, list) => (isRemoved(d, part) ? [] : list);
     const parts = practical ? [{ images: PICTURE_PARTS.flatMap((k) => inUse(k, picturesOf(d, k))), files: inUse('code', d.files) }, ...(d.extra || [])] : d.sections || [];
     const out = {};
+    if (d.clean && besideOf(d)) out.lists = [0, 1]; // lists start below their heading, or beside it if that saves a page
     if (parts.some((p) => (p.images || []).some((i) => !i.size && !i.width))) out.picture = PICTURE_STEPS.map((_, i) => i);
     if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
     if (practical && !isRemoved(d, 'faculty')) out.marks = [1, 0.55]; // row height of the faculty marks table
@@ -145,7 +147,7 @@
     return { cx: Math.round(img.w * scale), cy: Math.round(img.h * scale) };
   }
 
-  function pictureRun(id, { cx, cy }, clear) {
+  function pictureRun(id, { cx, cy }, clear, edge) {
     const clr = '<a:clrChange><a:clrFrom><a:srgbClr val="FFFFFF"/></a:clrFrom><a:clrTo><a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr></a:clrTo></a:clrChange>';
     return '<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>' +
       `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${1000 + id}" name="Picture ${id}"/>` +
@@ -154,7 +156,7 @@
       '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       `<pic:nvPicPr><pic:cNvPr id="${1000 + id}" name="Picture ${id}"/><pic:cNvPicPr/></pic:nvPicPr>` +
       `<pic:blipFill><a:blip r:embed="rIdImg${id}">${clear ? clr : ''}</a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
-      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${edge ? `<a:ln w="6350"><a:solidFill><a:srgbClr val="${EDGE}"/></a:solidFill></a:ln>` : ''}</pic:spPr>` +
       '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
   }
 
@@ -177,7 +179,7 @@
 
   // `pageOf` (bookmark -> page number) fills in a report's contents page; the preview works it out.
   // `step` holds one value for each of fitChoices(d). For "Visually clean" it also has `loose`, from 0 to 1,
-  // and `extra`: the twips to add above single blocks, by their place in the document.
+  // `extra`: the twips to add above single blocks, by their place in the document, and `breaks`: the blocks that start a page.
   function buildDocument(d, tpl, pageOf = {}, step = {}) {
     const report = kindOf(d) === 'report';
     const compact = isCompact(d);
@@ -234,7 +236,9 @@
     const isBeside = (s) => beside && !(s ? s.below : (d.below || []).includes(part)); // `s` is an own heading or a report section
     const startHeading = (label, s) => { if (isBeside(s)) lead = { runs: run(label, { ...head, u: true }), o: { keepNext: true } }; else heading(label); };
     const itemGap = report && !compact ? { after: 60 } : {};
-    const bullet = (t, level = 0) => addText(inline(t), { num: 1, level, ...itemGap }, '•');
+    const bullet = (t, level = 0) => { listStarts(); return addText(inline(t), { num: 1, level, ...itemGap }, '•'); };
+    // In "Visually clean" all items of a list line up: none of them shares the line of the heading.
+    const listStarts = () => { if (d.clean && !step.lists) flushLead(); };
     const newList = (start = 1) => lists.push(start) + 1;
 
     function endSection(columns) {
@@ -258,7 +262,7 @@
       // The free width is shared evenly between and around the pictures. If they are on different sides, it all goes between.
       const gap = mixed ? free / (n - 1) : Math.min(WIDEST_GAP, Math.max(PICTURE_GAP, free / (n + 1)));
       const space = `<w:r><w:rPr><w:spacing w:val="${Math.max(0, Math.floor(gap - textSize * 5))}"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>`; // a space is a quarter of the text size wide
-      const runs = row.map((r) => pictureRun(images.push(r.img), { cx: Math.floor(r.cx * k), cy: Math.floor(r.cy * k) }, d.clearWhite)).join(space);
+      const runs = row.map((r) => pictureRun(images.push(r.img), { cx: Math.floor(r.cx * k), cy: Math.floor(r.cy * k) }, d.clearWhite, d.clean)).join(space);
       const jc = mixed ? 'left' : sides[sideOf(row[0])], after = !last ? PICTURE_GAP : compact ? 60 : 100;
       const labels = row.map((r) => ((r.img.caption || '').trim() ? `Fig. ${++figures}: ${r.img.caption.trim()}` : ''));
       const any = labels.some(Boolean), sz = Math.max(6, textSize - 1) * 2;
@@ -320,7 +324,7 @@
     }
 
     // rows hold ready-made runs; the first row is the heading
-    function grid(rows, { widths, fill = 'D9EAF7', jc = 'left', height = 0, centre = false }) {
+    function grid(rows, { widths, fill = 'D9EAF7', jc = 'left', height = 0, centre = false, pad = 0 }) {
       flushLead();
       const edge = (n) => `<w:${n} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`;
       push(`<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a, b) => a + b, 0)}" w:type="dxa"/>${centre ? '<w:jc w:val="center"/>' : ''}<w:tblBorders>` +
@@ -329,7 +333,7 @@
         widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('') + '</w:tblGrid>' +
         rows.map((r, ri) => `<w:tr><w:trPr><w:cantSplit/>${height ? `<w:trHeight w:val="${height}"/>` : ''}</w:trPr>` + widths.map((w, ci) =>
           `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${ri === 0 ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}<w:vAlign w:val="center"/></w:tcPr>` +
-          paraXml(para(r[ci] || '', { jc })) + '</w:tc>').join('') + '</w:tr>').join('') +
+          paraXml(para(r[ci] || '', { jc, before: pad, after: pad })) + '</w:tc>').join('') + '</w:tr>').join('') +
         '</w:tbl>');
       blank({ markSize: 8 });
     }
@@ -338,7 +342,7 @@
       const cells = rows.map((r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
         .filter((r) => !r.every((c) => /^:?-+:?$/.test(c)));
       const cols = Math.max(...cells.map((r) => r.length));
-      grid(cells.map((r, ri) => r.map((c) => inline(c, { b: ri === 0 }))), { widths: Array(cols).fill(Math.floor(textWidth / cols)), fill: tableFill });
+      grid(cells.map((r, ri) => r.map((c) => inline(c, { b: ri === 0 }))), { widths: Array(cols).fill(Math.floor(textWidth / cols)), fill: tableFill, pad: Math.round(LOOSEST.cell * (step.loose || 0)) });
     }
 
     // If line i says "[image n]", places that picture and gives the last line it used. Otherwise -1.
@@ -409,8 +413,9 @@
         const n = line.match(NUMBER);
         if (sub) {
           const name = sub[1].replace(/\*\*/g, '').trim();
-          if (!report && runOn && isPlain(lines[i + 1])) { flushLead(); lead = { runs: run(/[:.?!]$/.test(name) ? name : `${name}:`, head), o: { keepNext: true }, line: nos[i] }; }
-          else if (!report) add(run(name, head), { keepNext: true });
+          const room = d.clean && !lead && !(blocks[blocks.length - 1] || {}).keepNext ? { before: 80, minor: true } : {}; // unless it follows its heading
+          if (!report && runOn && isPlain(lines[i + 1])) { flushLead(); lead = { runs: run(/[:.?!]$/.test(name) ? name : `${name}:`, head), o: { keepNext: true, ...room }, line: nos[i] }; }
+          else if (!report) add(run(name, head), { keepNext: true, ...room });
           else {
             flushLead();
             const top = blocks[blocks.length - 1].outline === 0; // straight after the section heading
@@ -420,6 +425,7 @@
         }
         else if (b) bullet(b[2], b[1].replace(/\t/g, '  ').length >= 2 ? 1 : 0);
         else if (n) {
+          listStarts();
           if (!list || lead || (n[2] === '1' && broken)) list = newList(+n[2] + (lead ? 1 : 0)); // beside a heading the first number is typed out
           broken = false;
           addText(inline(n[3]), { num: list, ...itemGap }, `${n[2]}.`);
@@ -454,14 +460,15 @@
     if (report) reportBody(); else practicalBody();
     if (step.loose) blocks.forEach((b, i) => {
       if (typeof b === 'string' || ['cover', 'contents'].includes(from[i].part)) return;
-      if (b.before) b.before += Math.round(LOOSEST.before * step.loose);
+      if (b.before) b.before += Math.round((b.minor ? LOOSEST.minor : LOOSEST.before) * step.loose);
       if (b.code) b.line = Math.round(b.line * loosen('code'));
       else if (b.runs && b.line < 300 && !b.runs.includes('<w:drawing>') && from[i].part !== 'title') {
         b.line = Math.round(b.line * loosen('line'));
         b.after += Math.round((b.num ? LOOSEST.itemAfter : LOOSEST.after) * step.loose);
       }
     });
-    for (const [i, more] of Object.entries(step.extra || {})) blocks[i].before += more;
+    for (const [i, more] of Object.entries(step.extra || {})) blocks[i].before += blocks[i].minor ? Math.round(more / 2) : more;
+    for (const i of step.breaks || []) { blocks[i].newPage = true; blocks[i].before = 0; }
 
     const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + tpl.documentTag + '<w:body>' +
       blocks.map((b) => (typeof b === 'string' ? b : paraXml(b))).join('') +
@@ -584,6 +591,7 @@
         applications() { if (has('applications')) section('Applications:', () => rich(d.applications, picturesOf(d, 'applications'))); },
         procedure() {
           if (has('procedure')) section('Procedure:', () => {
+            listStarts();
             const num = newList(lead ? 2 : 1);
             eachLine(d.procedure, picturesOf(d, 'procedure'), (l, i) => {
               if (!i && !lead && beside) lists[num - 2] = 1; // a picture came first, so step 1 is not beside the heading
@@ -618,7 +626,9 @@
         viva() {
           if (!has('viva')) return;
           startHeading('Viva Questions:');
-          eachLine(d.viva, picturesOf(d, 'viva'), (l, i) => addText(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
+          listStarts();
+          const num = d.clean && newList(lead ? 2 : 1), line = compact ? 240 : 276;
+          eachLine(d.viva, picturesOf(d, 'viva'), (l, i) => (d.clean ? addText(inline(unmark(l)), { num, line }, '1.') : addText(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line })));
           flushLead();
           gap();
         },
@@ -771,6 +781,6 @@
     return zip(entries);
   }
 
-  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, typedIn, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { EDGE, buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, typedIn, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);

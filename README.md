@@ -12,6 +12,8 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 ## Editing
 
 - **Side by side** shows the finished pages next to the editor while you type, on screens at least 1180 px wide. Click anything on a page to edit it.
+- An empty document opens with a **Start here** box: paste the whole answer from an AI chat, import a file, or just type below.
+- **Before you print**, above the pages, lists what is missing, such as the number or the screenshots. Click a line to go there. It also finds sentences that were cut over two lines, as happens with text copied from a PDF, and **Join them** repairs those.
 - **Undo** and **Redo** (Ctrl + Z, Ctrl + Y) cover everything: typing, pictures, headings, sizes and **Paste all**. They last until the page is closed.
 - Each picture can have a **caption**, numbered "Fig. 1:" and so on in the order of the document, and can be **cropped**.
 - **Conclusion** can be typed. Leave it empty to print ruled lines for writing by hand.
@@ -32,7 +34,7 @@ Paste [ai-prompt.txt](ai-prompt.txt) into a new AI chat first. After that, ask f
 
 **Import file** does the same with a `.txt` or `.md` file: ask the chat for a file, then choose it or drop it on the page. The app sees by itself whether it is a practical or a report. The file fills the open document if that is empty or has the same number or title. Otherwise it gets a new one, so nothing you wrote is replaced. Several files can be chosen at once.
 
-In Advanced mode, the **Fill from text** box at the top of the page does the same without a file: paste the whole answer there and press **Use this text**.
+The **Start here** box of an empty document, which Advanced mode shows on every document as **Fill from text**, does the same without a file: paste the whole answer there and press **Use this text**.
 
 ## Fewer pages
 
@@ -45,7 +47,7 @@ And only when it saves a page, no more than needed: smaller pictures, code down 
 
 Turn it off for the roomier college look.
 
-**Visually clean** spreads the document out so that its pages look full, down to the last one. It opens up the lines, the gaps between headings, the ruled lines and the marks table evenly, without adding pages. The page margins are narrower, and the college header, which the template squeezes, is printed in its true shape across the text. Text sizes, pictures and a line spacing you set yourself stay as they are. It works with **Fewer pages** on or off: with both on, the app first finds the fewest pages and then fills them. If the last page has only a few lines on it, the spacing stops before it looks stretched, so that page may keep some empty space.
+**Visually clean** spreads the document out so that its pages look full, down to the last one. It opens up the lines, the gaps between headings, the ruled lines and the marks table evenly, without adding pages. The page margins are narrower, and the college header, which the template squeezes, is printed in its true shape across the text. Lists line up below their heading, short code stays on one page where the pages allow it, and pictures get a thin edge. Text sizes, pictures and a line spacing you set yourself stay as they are. It works with **Fewer pages** on or off: with both on, the app first finds the fewest pages and then fills them. If the last page has only a few lines on it, the spacing stops before it looks stretched, so that page may keep some empty space.
 
 ## Put it on GitHub Pages
 

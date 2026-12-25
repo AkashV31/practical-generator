@@ -126,6 +126,7 @@
         img.alt = '';
         img.style.width = pt(ext.getAttribute('cx') / 12700);
         img.style.height = pt(ext.getAttribute('cy') / 12700);
+        if (drawing.getElementsByTagNameNS('*', 'ln')[0]) img.classList.add('edged');
         el.append(img);
         picture = true;
         continue;
@@ -168,7 +169,7 @@
         if (merge) merged[col] = td;
         const fill = attr(kid(cp, 'shd'), 'fill');
         if (fill) td.style.background = `#${fill}`;
-        td.append(...kids(tc, 'p').map((p) => paragraph(p, ctx).el));
+        td.append(...kids(tc, 'p').map((p) => { const { el: cell, before, after } = paragraph(p, ctx); cell.style.padding = `${pt(before)} 0 ${pt(after)}`; return cell; }));
         row.append(td);
       });
       el.lastChild.append(row);
@@ -203,6 +204,7 @@
     const { left: LEFT, top: TOP, height: HEIGHT, w: PAGE_W } = geo;
     const refs = {}; // bookmark -> page number
     const pages = [];
+    const splits = []; // where short code that runs over a page edge begins, with its heading
     const rooms = []; // for each page, the height left at its foot and the blocks that have a gap above them
     let page, y, fresh;
 
@@ -282,6 +284,7 @@
         if (!fresh && y + gap + need > HEIGHT + 0.5 && need < HEIGHT) { newPage(sec); gap = 0; }
         const room = HEIGHT - y - gap;
         if (full(b) <= room + 0.5 || (b.type === 'p' && b.lines < 4) || b.whole) {
+          if (fresh) rooms[rooms.length - 1].first = b.i;
           if (gap) rooms[rooms.length - 1].spots.push(b.i);
           y += gap;
           if (b.mark) refs[b.mark] = pages.length;
@@ -354,14 +357,21 @@
         });
         y = top + got.tall;
         left = left.slice(got.n);
-        if (left.length) newPage(sec);
+        if (left.length) {
+          if (left.length + got.n === sec.blocks.length && sec.blocks.reduce((sum, b) => sum + b.h, 0) / 2 < HEIGHT * 0.5) {
+            let i = sec.blocks[0].i;
+            while (i && flat[i - 1].keep) i--;
+            if (i && flat[i].el.parentElement === page && rooms[rooms.length - 1].first !== i) splits.push(i);
+          }
+          newPage(sec);
+        }
       }
     }
 
     newPage(sections[0]);
     for (const sec of sections) (sec.cols > 1 ? columns : flow)(sec);
     rooms[rooms.length - 1].room = HEIGHT - y;
-    return { pages, refs, rooms };
+    return { pages, refs, rooms, splits };
   }
 
   // Lays the document out. Returns the page elements and the page each report section starts on.
@@ -400,12 +410,12 @@
     const host = make('div', 'measure page');
     document.body.append(host);
     try {
-      const { pages, refs, rooms } = layout(sections, pictures, host, geo, Docx.kindOf(d) === 'report' ? Docx.FOOTER : '');
+      const { pages, refs, rooms, splits } = layout(sections, pictures, host, geo, Docx.kindOf(d) === 'report' ? Docx.FOOTER : '');
       for (const p of pages) p.querySelectorAll('[data-ref]').forEach((e) => { e.textContent = refs[e.dataset.ref] || ''; });
       const spare = rooms[rooms.length - 1].room;
       const { part } = from[0]; // a report's cover keeps its look
       if (part === 'cover') rooms[0].spots = [];
-      return { pages, refs, geo, step, rooms, spare, size: pages.length + (spare < SPARE ? 0.5 : 0) };
+      return { pages, refs, geo, step, rooms, splits, spare, size: pages.length + (spare < SPARE ? 0.5 : 0) };
     } finally { host.remove(); }
   }
 
@@ -433,32 +443,46 @@
   // "Visually clean": opens up the spacing as far as it goes without adding a page, then shares what is
   // left at the foot of each page between the headings on it.
   const MOST = 20; // pt added above one heading
-  const found = new Map(); // document id -> how far it opened up last time
+  const EMPTY = 0.14; // the share of a page that may stay empty to keep code together
+  const found = new Map(); // document -> how far it opened up last time
   async function fill(d, tpl, got, stale = () => false) {
     if (!d.clean || !got) return got;
     const enough = Math.min(SPARE, got.spare);
     const ok = (b) => b.pages.length <= got.pages.length && b.spare >= enough;
-    // `loose` in 64 steps. Starting from the last answer for this document, most redraws need two tries.
-    const STEPS = 64;
-    let full = got, low = 0, high = STEPS + 1, n = Math.max(1, found.get(d.id) ?? STEPS);
-    for (let tries = 0; high - low > 1; tries++) {
-      if (stale()) return null;
-      const b = await build(d, tpl, { ...got.step, loose: n / STEPS });
-      const good = ok(b);
-      if (good) { full = b; low = n; } else high = n;
-      const near = n + (good ? 1 : -1);
-      n = !tries && near > low && near < high ? near : (low + high) >> 1;
+    // Opens up `from`, a layout that fits. Resolves with null if a newer drawing has started.
+    async function open(from) {
+      // `loose` in 64 steps. Starting from the last answer for this document, most redraws need two tries.
+      const STEPS = 64, key = `${d.id} ${from.step.breaks || ''}`;
+      let full = from, low = 0, high = STEPS + 1, n = Math.max(1, found.get(key) ?? STEPS);
+      for (let tries = 0; high - low > 1; tries++) {
+        if (stale()) return null;
+        const b = await build(d, tpl, { ...from.step, loose: n / STEPS });
+        const good = ok(b);
+        if (good) { full = b; low = n; } else high = n;
+        const near = n + (good ? 1 : -1);
+        n = !tries && near > low && near < high ? near : (low + high) >> 1;
+      }
+      found.set(key, low);
+      const extra = {};
+      for (const { room, spots } of full.rooms) {
+        const each = Math.floor(Math.min(MOST, (room - SPARE) / spots.length) * 20);
+        if (each > 0) for (const i of spots) extra[i] = each;
+      }
+      if (!Object.keys(extra).length) return full;
+      const spread = await build(d, tpl, { ...full.step, extra });
+      return ok(spread) ? spread : full;
     }
-    found.set(d.id, low);
-    if (stale()) return null;
-    const extra = {};
-    for (const { room, spots } of full.rooms) {
-      const each = Math.floor(Math.min(MOST, (room - SPARE) / spots.length) * 20);
-      if (each > 0) for (const i of spots) extra[i] = each;
+    let made = await open(got);
+    // Short code that runs over a page edge starts on the next page instead, as long as every page still looks full.
+    for (let i = 0; made && made.splits.length && i < 3; i++) {
+      const from = await build(d, tpl, { ...got.step, breaks: [...(made.step.breaks || []), made.splits[0]] });
+      if (!ok(from)) break;
+      const kept = await open(from);
+      if (!kept) return null;
+      if (kept.rooms.some(({ room }, n) => room > EMPTY * kept.geo.height && room > made.rooms[n]?.room + 1)) break;
+      made = kept;
     }
-    if (!Object.keys(extra).length) return full;
-    const spread = await build(d, tpl, { ...full.step, extra });
-    return ok(spread) ? spread : full;
+    return made;
   }
 
   // Draws the pages into `target`. Resolves with { count, width in CSS px, step }, or null if a newer drawing has started.

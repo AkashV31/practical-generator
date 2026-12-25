@@ -212,6 +212,7 @@
       return li;
     }));
     renderOutline();
+    renderChecks();
     const n = +cur.expNo || cur.expNo || 7;
     $('.lo').textContent = `LO ${n}.1`;
     $('.co').textContent = `CO ${n}.1`;
@@ -228,6 +229,7 @@
         return [own ? own.name.trim() || 'No name yet' : headingOf(collegePart(k)), () => collegeOrOwn(k), full];
       });
     const box = $('#outline ul'), key = JSON.stringify(list.map(([name, , full]) => [name, full]));
+    places = list.map(([, place]) => place);
     if (box.dataset.key === key) return; // typing changes nothing here most of the time
     box.dataset.key = key;
     box.replaceChildren(...list.map(([name, place, full]) => {
@@ -243,6 +245,85 @@
         if (WIDE.matches) $('textarea, input:not([type=checkbox]):not([type=file])', el)?.focus({ preventScroll: true });
       };
       li.append(b);
+      return li;
+    }));
+    markPlace();
+  }
+
+  // Marks the heading being edited, or else the one at the top of the screen.
+  let places = [], marking = 0;
+  function markPlace() {
+    marking = 0;
+    if (!cur || tab === 'preview') return;
+    const els = places.map((p) => (typeof p === 'function' ? p() : p)), top = $('.bar').offsetHeight;
+    const typing = document.activeElement, r = typing.getBoundingClientRect();
+    let now = r.bottom > top && r.top < innerHeight ? els.findIndex((el) => el?.contains(typing)) : -1;
+    if (now < 0) {
+      // The last headings cannot reach the top, so near the end of the page the line moves down to meet them.
+      const left = document.documentElement.scrollHeight - innerHeight - scrollY;
+      const line = top + 90 + (scrollY > 0 ? Math.max(0, 1 - left / innerHeight) * (innerHeight - top - 90) : 0);
+      now = Math.max(0, els.filter((el) => el && el.getBoundingClientRect().top < line).length - 1);
+    }
+    $$('#outline button').forEach((b, i) => b.setAttribute('aria-current', i === now));
+  }
+  const markSoon = () => { marking ||= requestAnimationFrame(markPlace); };
+  addEventListener('scroll', markSoon, { passive: true });
+  document.addEventListener('focusin', markSoon);
+
+  // ---------- what is still missing, listed above the pages ----------
+  // Text copied from a PDF has a line break at the end of every printed line. Joins such lines again.
+  const MARKED = /^\s*(#|[-*•]\s|\d{1,3}[.)]\s|\||\[image \d+\])/i;
+  function joined(text) {
+    const out = [];
+    let last = '', open = false; // the line before this one as typed, and whether its sentence may go on
+    for (const l of text.split('\n')) {
+      const goesOn = open && last.trim().length >= 45 && !/[.:;!?|]\s*$/.test(last) && /^\s*\p{Ll}[\p{L}'’-]*([\s,.;:)]|$)/u.test(l) && !MARKED.test(l);
+      if (goesOn) out[out.length - 1] = `${out[out.length - 1].trimEnd()}${/\p{L}-\s*$/u.test(last) ? '' : ' '}${l.trim()}`;
+      else { out.push(l); open = !!l.trim() && !/^\s*\p{Ll}/u.test(l) && !/^\s*(#|\||\[image )/i.test(l); }
+      last = l;
+    }
+    return out.join('\n');
+  }
+  function renderChecks() {
+    const list = [], report = isReport(cur), box = (k) => () => $(`${report ? '#reportSheet' : '#sheet'} [data-k=${k}]`);
+    const need = (ok, say, place) => { if (!ok) list.push({ say, place }); };
+    if (!isBlank(cur)) {
+      const has = (k) => !!(cur[k] || '').trim();
+      if (report) {
+        need(has('title'), 'No project title', box('title'));
+        need(cur.members.some((m) => m.name.trim()), 'No team members', () => $('#members input'));
+        need(has('className'), 'No class', box('className'));
+        need(has('faculty'), 'No faculty name', box('faculty'));
+      } else {
+        need(has('expNo'), 'No experiment number', box('expNo'));
+        need(has('title'), 'No title', box('title'));
+        need(Docx.isRemoved(cur, 'aim') || has('aim'), 'No aim', box('aim'));
+        need(Docx.isRemoved(cur, 'output') || Docx.picturesOf(cur, 'output').length, 'No screenshots under Output', () => collegeOrOwn('output'));
+      }
+      const own = report ? cur.sections : cur.extra;
+      own.forEach((s, i) => need(!Docx.hasContent(s) || s.name.trim(), 'A heading has no name', () => $('.name', report ? $(`#sections > [data-s="${i}"]`) : collegeOrOwn(s.id))));
+      const texts = [...(report ? [] : ['aim', 'objectiveText', 'objective', 'tools', 'theory', 'applications', 'procedure', 'result', 'lo', 'co', 'conclusion', 'viva'])
+        .filter((k) => !Docx.isRemoved(cur, k === 'objectiveText' ? 'objective' : k)).map((k) => ({ owner: cur, key: k, name: headingOf(collegePart(k === 'objectiveText' ? 'objective' : k)), place: box(k) })),
+      ...own.map((s, i) => ({ owner: s, key: 'text', name: s.name.trim() || 'Your heading', place: () => $('.text', report ? $(`#sections > [data-s="${i}"]`) : collegeOrOwn(s.id)) }))];
+      for (const { owner, key, name, place } of texts) {
+        const was = owner[key] || '', now = joined(was), n = was.split('\n').length - now.split('\n').length;
+        if (n) list.push({ say: `${name}: ${n} sentence${n > 1 ? 's are' : ' is'} broken over two lines`, place, fix: () => { owner[key] = joined(owner[key]); refresh(`Joined the lines under ${name}. Undo takes it back.`); } });
+      }
+    }
+    $('#checks').hidden = !list.length;
+    const ul = $('#checks ul'), key = JSON.stringify([cur.id, list.map((x) => x.say)]);
+    if (ul.dataset.key === key) return;
+    ul.dataset.key = key;
+    ul.replaceChildren(...list.map(({ say, place, fix }) => {
+      const li = document.createElement('li');
+      const button = (text, run) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = run; li.append(b); return b; };
+      button(say, () => {
+        backToEditing();
+        const el = place();
+        el.scrollIntoView({ block: 'center' });
+        if (el.matches('input, textarea')) el.focus({ preventScroll: true });
+      });
+      if (fix) button('Join them', fix).className = 'fix';
       return li;
     }));
   }
@@ -301,6 +382,9 @@
     $('#besideBox').hidden = !p.compact;
     if (!$('#fromText').closest(report ? '#reportSheet' : '#sheet')) $(report ? '#reportSheet .banner' : '#sheet .banner').after($('#fromText'));
     document.body.classList.toggle('beside', p.compact && p.beside);
+    const blank = isBlank(p); // only looked at here, so that nothing moves while typing
+    document.body.classList.toggle('blank', blank);
+    $('#textTitle').textContent = blank ? 'Start here' : 'Fill from text';
     $$('#sheet > section .below input').forEach((el) => { el.checked = !(p.below || []).includes(el.closest('[data-s]').dataset.s); });
     if (report) {
       $('#taglineLabel').textContent = LAYOUTS[p.layout].tagline;
@@ -326,7 +410,7 @@
     box.replaceChildren(...owner.files.map((f, i) => {
       const el = document.createElement('div');
       el.className = 'file';
-      el.innerHTML = `<header><b>${i + 1}.</b><input type="text" placeholder="index.html" aria-label="File name" autocapitalize="off" autocorrect="off"><label class="check"><input type="checkbox"> One column</label><button class="x">Remove</button></header><textarea spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" placeholder="Paste the code here" aria-label="Code"></textarea>`;
+      el.innerHTML = `<header><b>${i + 1}.</b><input type="text" placeholder="index.html" aria-label="File name" autocapitalize="off" autocorrect="off"><label class="check" title="Files of 6 lines or fewer always print in one column"><input type="checkbox"> One column</label><button class="x">Remove</button></header><textarea spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" placeholder="Paste the code here" aria-label="Code"></textarea>`;
       const name = $('input[type=text]', el), one = $('input[type=checkbox]', el), code = $('textarea', el);
       const fitRows = () => { code.rows = Math.min(20, Math.max(4, f.code.split('\n').length)); };
       name.value = f.name; one.checked = !!f.oneCol; code.value = f.code;
@@ -714,11 +798,14 @@
       const at = t.selectionEnd, gap = at && t.value[at - 1] !== '\n' ? '\n' : '';
       t.setRangeText(`${gap}| Heading 1 | Heading 2 |\n| Text | Text |\n`, at, at, 'end');
     };
-    for (const [name, run] of [['Sub-heading', toggle(/^\s*#/, () => '## ')], ['Bullet', toggle(/^\s*[-*•]\s/, () => '- ')], ['Numbered', toggle(/^\s*\d+[.)]\s/, (i) => `${i + 1}. `)], ['Bold', wrap('**')], ['Italic', wrap('*')], ['Table', table]]) {
+    const grid = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 2.5h13v11h-13zM1.5 6.2h13M1.5 9.8h13M8 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+    for (const [name, look, run] of [['Sub-heading', 'H', toggle(/^\s*#/, () => '## ')], ['Bullet', '•', toggle(/^\s*[-*•]\s/, () => '- ')], ['Numbered', '1.', toggle(/^\s*\d+[.)]\s/, (i) => `${i + 1}. `)], ['Bold', 'B', wrap('**')], ['Italic', 'I', wrap('*')], ['Table', grid, table]]) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'x';
-      b.textContent = name;
+      b.className = `x ${{ B: 'b', H: 'b', I: 'i' }[look] || ''}`;
+      b.innerHTML = look;
+      b.title = name;
+      b.setAttribute('aria-label', name);
       b.onpointerdown = (e) => e.preventDefault(); // keeps the text box and its selection active
       b.onclick = () => { t.focus(); run(); t.dispatchEvent(new Event('input')); };
       bar.append(b);
@@ -1200,6 +1287,7 @@
     box.value = '';
     box.dispatchEvent(new Event('input'));
   };
+  $('#importHere').onclick = () => $('#importFile').click();
   $('#import').onclick = () => $('#importFile').click();
   $('#importFile').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; await importFiles(files); };
 
@@ -1225,7 +1313,7 @@
       if (tab === 'both') follow();
       const { picture, codeSize, rules } = made.step;
       const smaller = [picture && 'smaller pictures', codeSize && codeSize < Docx.sizesOf(cur).codeSize && `code at ${codeSize} pt`, rules && rules < 1.5 && 'closer ruled lines'].filter(Boolean).join(' and ');
-      const say = (saved) => { $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${saved > 0 ? ` instead of ${made.count + saved}` : ''}${smaller ? `, saving space with ${smaller}` : ''}${p.clean ? `, spread out to fill ${made.count > 1 ? 'them' : 'it'}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`; };
+      const say = (saved) => { $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${saved > 0 ? ` instead of ${made.count + saved}` : ''}${smaller ? `, saving space with ${smaller}` : ''}${p.clean ? `, spread out to fill ${made.count > 1 ? 'them' : 'it'}` : ''}. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`; };
       say(p.compact ? savedBy.get(p.id) : 0);
       // Once nothing changes for a moment, see how many pages there would be without "Fewer pages".
       if (p.compact) counting = setTimeout(async () => {

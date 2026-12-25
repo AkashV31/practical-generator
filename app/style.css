@@ -28,6 +28,7 @@ body { margin: 0; display: grid; grid-template-columns: 232px 1fr; min-height: 1
 #outline .full { color: var(--ink); }
 #outline .full::before { border-color: var(--navy); background: var(--navy); }
 #outline button:hover { background: var(--tint); }
+#outline [aria-current=true] { background: var(--desk); color: var(--ink); font-weight: 600; }
 #list .open { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 8px 10px; font: inherit; color: inherit; cursor: pointer; }
 #list .open b, #list .open span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #list .open span { color: var(--muted); font-size: 12.5px; }
@@ -52,6 +53,7 @@ main { min-width: 0; padding: 0 24px 60px; }
 .tabs button[aria-selected=true], .tabs button[aria-pressed=true] { background: var(--ink); color: #fff; }
 .tabs button:focus-visible { outline-offset: -4px; }
 .tabs button[aria-selected=true]:focus-visible, .tabs button[aria-pressed=true]:focus-visible { outline-color: #fff; }
+.switch.last { margin-left: auto; }
 .sizes { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 8px 22px; font-size: 13.5px; }
 .switch { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
 .switch input { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: #7f88a6; cursor: pointer; transition: background .15s; }
@@ -90,8 +92,8 @@ body.both #preview { grid-area: 2 / 2; align-self: start; position: sticky; top:
 .expline { display: flex; align-items: baseline; justify-content: center; gap: 8px; }
 .sheet .expline textarea { flex: 1; min-height: 0; font-weight: 700; font-size: 20px; }
 .sheet textarea, .sheet input:not([type=checkbox]), .sheet select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
-.sheet textarea { display: block; width: 100%; min-height: 62px; resize: none; overflow: hidden; }
-.sheet textarea.tall, .part .text { min-height: 150px; }
+.sheet textarea { display: block; width: 100%; min-height: 46px; resize: none; overflow: hidden; }
+.sheet textarea.tall, .part .text { min-height: 96px; }
 .sheet textarea:hover, .sheet input:hover { border-color: #97a0bd; }
 .sheet :is(textarea, select, input:not([type=checkbox])):focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px rgb(38 53 122 / .16); }
 ::placeholder { color: #767e98; opacity: 1; }
@@ -99,10 +101,12 @@ body.both #preview { grid-area: 2 / 2; align-self: start; position: sticky; top:
 .sheet select { font-weight: 700; padding: 2px 4px; }
 .note, .check { font: 400 13px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--muted); margin: 0 0 6px; }
 .note.next { margin-top: 10px; }
+.sheet textarea ~ .btn.small, .thumbs ~ .btn.small, #ruled { margin-top: 8px; }
 .titleblock .note { display: block; margin-top: 10px; text-align: center; }
 .titleblock .note input { width: 280px; margin-left: 6px; }
 .sheet .note input { font: inherit; color: var(--ink); }
 .note code { font-family: Consolas, monospace; background: var(--desk); padding: 0 4px; border-radius: 3px; }
+body:not(.advanced):not(.blank) #fromText { display: none; }
 .addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 18px; }
 .addrow .note { margin: 0; }
 #fromText { margin-bottom: 26px; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--tint); font-family: var(--ui); }
@@ -148,9 +152,15 @@ body:not(.beside) .below { display: none !important; }
 .file .check { margin: 0; white-space: nowrap; }
 .sheet .file textarea { font: 13px/1.4 Consolas, monospace; min-height: 90px; max-height: 420px; overflow: auto; white-space: pre; }
 
-.tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
-.tools .x, .part header .x { border: 1px solid transparent; border-radius: 6px; background: var(--desk); color: var(--ink); padding: 4px 10px; }
-.tools .x:hover, .part .up:hover, .part .down:hover { color: var(--navy); border-color: var(--navy); }
+/* one strip on top of the box it belongs to, quiet until that box is used */
+.tools { display: flex; gap: 2px; padding: 3px 5px; border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--tint); }
+.sheet .tools + textarea { border-radius: 0 0 6px 6px; }
+.tools .x { display: grid; place-items: center; min-width: 32px; height: 28px; padding: 0 7px; font-size: 14px; }
+.tools .b { font-weight: 700; } .tools .i { font-style: italic; font-family: Georgia, serif; }
+:is(section, .part):focus-within > .tools .x { color: var(--ink); }
+.part header .x { border: 1px solid transparent; border-radius: 6px; background: var(--desk); color: var(--ink); padding: 4px 10px; }
+.tools .x:hover { background: #fff; color: var(--navy); }
+.part .up:hover, .part .down:hover { color: var(--navy); border-color: var(--navy); }
 .x { font-family: "Segoe UI", system-ui, sans-serif; }
 .x:disabled { opacity: .4; pointer-events: none; }
 
@@ -186,6 +196,13 @@ dialog h2 { margin: 0 0 6px; font-size: 18px; }
 dialog p { margin: 0 0 10px; }
 dialog textarea { width: 100%; height: 46vh; font: 13.5px/1.45 Consolas, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 0 0; padding: 0; }
+
+/* what is still missing, above the pages */
+#checks { margin: 0 0 10px; padding: 10px 14px; border: 1px solid #e3cf9b; border-radius: 8px; background: #fffaeb; font-size: 13.5px; }
+#checks ul { list-style: none; margin: 4px 0 0; padding: 0; }
+#checks li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+#checks button { padding: 3px 0; border: 0; background: none; color: var(--navy); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+#checks .fix { font-weight: 600; }
 
 /* editing a picture */
 .paper { margin: 12px 0; padding: 14px 8%; max-height: 38vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
@@ -262,8 +279,9 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
   .check { margin: 10px 0 0; min-height: 32px; }
   .check input { width: 19px; height: 19px; }
   #reportSheet .check { min-height: 36px; }
-  .tools { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px 4px; padding: 0 14px; scrollbar-width: none; }
-  .tools .x { flex: none; padding: 9px 12px; }
+  .tools .x { flex: 1; height: 40px; font-size: 16px; }
+  .switch.last { margin-left: 0; }
+  #checks button { padding: 9px 0; }
   .part header .x { padding: 9px 11px; }
   .grip { top: -11px; right: -10px; width: 44px; height: 44px; }
   .part header { padding-right: 38px; }

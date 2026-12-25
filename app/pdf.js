@@ -136,7 +136,7 @@
       const X = (x) => (x - box.left) * k, Y = (y) => H - (y - box.top) * k;
       const out = [];
       const used = new Map();
-      const colour = (css) => { const m = css.match(/[\d.]+/g).map(Number); return m[3] === 0 ? null : m.slice(0, 3).map((v) => n2(v / 255)).join(' '); };
+      const colour = (css) => { const m = css[0] === '#' ? css.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16)) : css.match(/[\d.]+/g).map(Number); return m[3] === 0 ? null : m.slice(0, 3).map((v) => n2(v / 255)).join(' '); };
       const fill = (l, t, r, b, c) => out.push(`${c} rg ${n2(X(l))} ${n2(Y(b))} ${n2((r - l) * k)} ${n2((b - t) * k)} re f`);
       const place = (id, r) => { used.set(`I${id}`, id); out.push(`q ${n2(r.width * k)} 0 0 ${n2(r.height * k)} ${n2(X(r.left))} ${n2(Y(r.bottom))} cm /I${id} Do Q`); };
       const range = document.createRange();
@@ -207,7 +207,7 @@
       async function walk(el) {
         for (const n of el.childNodes) {
           if (n.nodeType === 3) { await text(n); continue; }
-          if (n.tagName === 'IMG') { place(await picture(n), n.getBoundingClientRect()); continue; }
+          if (n.tagName === 'IMG') { const r = n.getBoundingClientRect(); place(await picture(n), r); if (n.classList.contains('edged')) out.push(`${colour(`#${Docx.EDGE}`)} RG 0.5 w ${n2(X(r.left))} ${n2(Y(r.bottom))} ${n2(r.width * k)} ${n2(r.height * k)} re S`); continue; }
           if (n.tagName === 'COLGROUP') continue;
           const r = n.getBoundingClientRect();
           if (n.tagName === 'TD' || n.className === 'rule') { const c = colour(getComputedStyle(n).backgroundColor); if (c) fill(r.left, r.top, r.right, r.bottom, c); }
