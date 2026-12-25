@@ -26,6 +26,14 @@
 
   const plain = (l) => l.trim().replace(/^#{1,6}\s*/, '').replace(/\*\*|__/g, '').trim();
 
+  // `own` lists the user's own headings, which win over the ones above. "# Any name" makes a new one.
+  function ownHeading(line, own, mayBeNew) {
+    const name = plain(line).replace(/^\d+[.)]\s+/, '').replace(/\s*:$/, '').trim();
+    const known = name && own.find((n) => n.trim().toLowerCase() === name.toLowerCase());
+    if (known) return known;
+    return mayBeNew && /^#\s+\S/.test(line) && !headingOf(line) ? name : null;
+  }
+
   function headingOf(line) {
     const [, name, colon, rest] = plain(line).replace(/^\d+[.)]\s+/, '').match(/^([^:]*)(:?)\s*(.*)$/);
     const hit = HEADINGS.find(([, re]) => re.test(name.trim()));
@@ -33,6 +41,15 @@
     // A bare lowercase word such as "output" is far more likely to be content than a heading.
     if (!colon && !/^\s*(#|\*\*)/.test(line) && !/^[A-Z]/.test(plain(line).replace(/^\d+[.)]\s+/, ''))) return null;
     return { key: hit[0], label: name.trim(), rest };
+  }
+
+  // AI chats often wrap the whole answer in a code block, with some talk around it. Keeps only what is inside.
+  function unwrap(text, isHeading) {
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const fences = lines.flatMap((l, i) => (FENCE.test(l) ? [i] : []));
+    const head = lines.findIndex(isHeading);
+    if (!fences.length || head < 0 || fences[0] > head) return lines;
+    return lines.slice(fences[0] + 1, fences.length % 2 ? lines.length : fences[fences.length - 1]);
   }
 
   const fileName = (l) => plain(l).replace(/^\d+[.)]\s*/, '').replace(/`/g, '').replace(/:$/, '').trim();
@@ -67,15 +84,26 @@
     return files.map((f) => ({ name: f.name, code: f.code.replace(/^(\s*\n)+|\s+$/g, '') })).filter((f) => f.code);
   }
 
-  function parsePractical(text) {
+  const EXPERIMENT = /^experiment\s*(?:no\.?\s*)?[-–—:.]?\s*(\d+)\s*[-–—:.]?\s*(.*)$/i;
+
+  function parsePractical(text, own = []) {
     const out = {};
     const body = {};
+    const extra = [];
     let key = null, fenced = false;
-    for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    for (const line of unwrap(text, (l) => EXPERIMENT.test(plain(l)) || headingOf(l))) {
       if (FENCE.test(line)) fenced = !fenced;
       else if (!fenced) {
-        const exp = !key && plain(line).match(/^experiment\s*(?:no\.?\s*)?[-–—:.]?\s*(\d+)\s*[-–—:.]?\s*(.*)$/i);
+        const exp = !key && plain(line).match(EXPERIMENT);
         if (exp) { out.expNo = exp[1]; if (exp[2]) out.title = exp[2]; continue; }
+        const mine = ownHeading(line, own, key ? key !== 'code' : !!out.title);
+        if (mine) {
+          const after = key; // where a new heading goes: below the one before it
+          key = `own ${extra.length}`;
+          body[key] = [];
+          extra.push({ name: mine, key, after });
+          continue;
+        }
         const h = headingOf(line);
         if (h) {
           if (h.key === 'title') { if (out.title) out.expType = out.title; out.title = h.rest; key = null; continue; }
@@ -94,6 +122,8 @@
     }
     const files = parseFiles(body.code || []);
     if (files.length) out.files = files; else delete out.codeLabel;
+    const filled = extra.map((e) => ({ ...e, text: body[e.key].join('\n').replace(/\n(\s*\n)+/g, '\n\n').trim() })).filter((e) => e.text);
+    if (filled.length) out.extra = filled;
     return out;
   }
 
@@ -111,7 +141,7 @@
 
   function parseReport(text) {
     const out = { members: [], sections: [] };
-    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const lines = unwrap(text, (l) => /^\s*#+\s+\S/.test(l) || /^(project )?(topic|title)\s*[:–-]/i.test(plain(l)) || REPORT.test(plain(l).replace(/^\d+[.)]?\s+/, '')));
     const levels = {};
     let fenced = false;
     const level = (l) => (l.match(/^\s*(#{1,6})\s+\S/) || ['', ''])[1].length;

@@ -84,11 +84,22 @@
 
   const isCompact = (d) => d.compact !== false;
 
+  // The parts of a practical in the college order. `d.order` rearranges them and also holds the ids of
+  // the user's own headings, which are in `d.extra` as { id, name, text, images, files }.
+  const PARTS = ['aim', 'objective', 'tools', 'theory', 'applications', 'procedure', 'code', 'output', 'result', 'lo', 'co', 'conclusion', 'viva', 'faculty'];
+  function orderOf(d) {
+    const own = (d.extra || []).map((s) => s.id);
+    const order = [...new Set(d.order || [])].filter((k) => PARTS.includes(k) || own.includes(k));
+    PARTS.forEach((k, i) => { if (!order.includes(k)) order.splice(i ? order.indexOf(PARTS[i - 1]) + 1 : 0, 0, k); });
+    own.forEach((k) => { if (!order.includes(k)) order.splice(order.indexOf('conclusion'), 0, k); });
+    return order;
+  }
+
   // What may be tightened to save a page, each from the college look to the smallest. The preview picks the values.
   function fitChoices(d) {
     if (!isCompact(d)) return {};
     const practical = kindOf(d) === 'practical';
-    const parts = practical ? [d] : d.sections || [];
+    const parts = practical ? [d, ...(d.extra || [])] : d.sections || [];
     const out = {};
     if (parts.some((p) => [...(p.images || []), ...(p.theoryImages || [])].some((i) => !i.size))) out.picture = PICTURE_STEPS.map((_, i) => i);
     if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
@@ -412,60 +423,75 @@
       } else add(run(`Experiment ${no} – ${(d.title || '').trim()}`, title), centred);
       gap();
 
-      if (filled(d.aim)) { add(run('Aim:', { ...head, u: true }) + run(' ') + inline(linesOf(d.aim).map((l) => l.trim()).join(' '))); gap(); }
-
-      if (filled(d.objective)) section('Learning Objective:', () => {
-        const l = linesOf(d.objective);
-        if (l.length === 1) add(inline(unmark(l[0]))); else l.forEach((x) => bullet(unmark(x)));
-      });
-      if (filled(d.tools)) section('Tools:', () => rich(d.tools));
-      if (filled(d.theory) || (d.theoryImages || []).length) section('Theory:', () => rich(d.theory, d.theoryImages || []));
-      if (filled(d.applications)) section('Applications:', () => rich(d.applications));
-      if (filled(d.procedure)) section('Procedure:', () => {
-        const num = newList();
-        linesOf(d.procedure).forEach((l) => add(inline(unmark(l)), { num }));
-      });
-
-      if ((d.files || []).some((f) => (f.code || '').trim())) {
-        heading((d.codeLabel || 'Code') + ':');
-        codeFiles(d.files, (f, i, count) => {
-          const name = (f.name || '').trim();
-          if (name || count > 1) add(run(`${i + 1}. ${name}`.trim(), head), { jc: 'left', keepNext: true });
-        });
-      }
-
-      if ((d.images || []).length) section('Output:', () => placeImages(d.images));
-      if (filled(d.result)) section('Result and Discussion:', () => linesOf(d.result).forEach((l) => bullet(unmark(l))));
-
       const outcomes = (label, intro, code, text) => section(label, () => {
         add(run(intro), { keepNext: true });
         linesOf(text).forEach((l, i) => add(run(`${code} ${+no || no}.${i + 1}:`, { b: true }) + run(' ') + inline(unlabel(l)), { num: 1 }));
       });
-      if (filled(d.lo)) outcomes('Learning Outcomes:', 'The student should have the ability to:', 'LO', d.lo);
-      if (filled(d.co)) outcomes('Course Outcomes:', 'Upon completion of the experiment, students will be able to:', 'CO', d.co);
-
-      // --- conclusion: ruled lines for handwriting ---
-      const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
-      const ruled = { line: 360, keepNext: true };
-      heading('Conclusion:', '', { line: 360 });
-      blank(ruled);
-      blank({ ...ruled, border: `<w:pBdr>${rule('top')}${rule('bottom')}</w:pBdr>` });
-      const ruleCount = Math.min(20, Math.max(3, +d.lines || 4));
-      for (let i = 2; i < ruleCount; i++) blank({ ...ruled, border: `<w:pBdr>${rule('bottom')}${rule('between')}</w:pBdr>` });
-      blocks[blocks.length - 1].keepNext = false;
-      gap();
-
-      if (filled(d.viva)) {
-        heading('Viva Questions:');
-        linesOf(d.viva).forEach((l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
+      const parts = {
+        aim() { if (filled(d.aim)) { add(run('Aim:', { ...head, u: true }) + run(' ') + inline(linesOf(d.aim).map((l) => l.trim()).join(' '))); gap(); } },
+        objective() {
+          if (filled(d.objective)) section('Learning Objective:', () => {
+            const l = linesOf(d.objective);
+            if (l.length === 1) add(inline(unmark(l[0]))); else l.forEach((x) => bullet(unmark(x)));
+          });
+        },
+        tools() { if (filled(d.tools)) section('Tools:', () => rich(d.tools)); },
+        theory() { if (filled(d.theory) || (d.theoryImages || []).length) section('Theory:', () => rich(d.theory, d.theoryImages || [])); },
+        applications() { if (filled(d.applications)) section('Applications:', () => rich(d.applications)); },
+        procedure() {
+          if (filled(d.procedure)) section('Procedure:', () => {
+            const num = newList();
+            linesOf(d.procedure).forEach((l) => add(inline(unmark(l)), { num }));
+          });
+        },
+        code() {
+          if (!(d.files || []).some((f) => (f.code || '').trim())) return;
+          heading((d.codeLabel || 'Code') + ':');
+          codeFiles(d.files, (f, i, count) => {
+            const name = (f.name || '').trim();
+            if (name || count > 1) add(run(`${i + 1}. ${name}`.trim(), head), { jc: 'left', keepNext: true });
+          });
+        },
+        output() { if ((d.images || []).length) section('Output:', () => placeImages(d.images)); },
+        result() { if (filled(d.result)) section('Result and Discussion:', () => linesOf(d.result).forEach((l) => bullet(unmark(l)))); },
+        lo() { if (filled(d.lo)) outcomes('Learning Outcomes:', 'The student should have the ability to:', 'LO', d.lo); },
+        co() { if (filled(d.co)) outcomes('Course Outcomes:', 'Upon completion of the experiment, students will be able to:', 'CO', d.co); },
+        conclusion() { // ruled lines for handwriting
+          const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
+          const ruled = { line: 360, keepNext: true };
+          heading('Conclusion:', '', { line: 360 });
+          blank(ruled);
+          blank({ ...ruled, border: `<w:pBdr>${rule('top')}${rule('bottom')}</w:pBdr>` });
+          const ruleCount = Math.min(20, Math.max(3, +d.lines || 4));
+          for (let i = 2; i < ruleCount; i++) blank({ ...ruled, border: `<w:pBdr>${rule('bottom')}${rule('between')}</w:pBdr>` });
+          blocks[blocks.length - 1].keepNext = false;
+          gap();
+        },
+        viva() {
+          if (!filled(d.viva)) return;
+          heading('Viva Questions:');
+          linesOf(d.viva).forEach((l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
+          gap();
+        },
+        faculty() {
+          heading('For Faculty Use:', '', { jc: '' });
+          blank({ jc: '', markSize: compact ? 8 : 16, keepNext: true });
+          // keepNext in the first row stops the table splitting across two pages
+          blocks.push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc').replace(/(<w:trHeight [^>]*w:val=")(\d+)/g, (_, a, h) => a + Math.round(h * (step.marks || 1))));
+          blank(compact ? { markSize: 2 } : {}); // Word needs a paragraph after a table; it must not start a page of its own
+          gap();
+        },
+      };
+      // a heading of the user's own, with everything a report section can hold
+      const own = (s) => {
+        if (!s || !hasContent(s)) return;
+        const name = (s.name || '').trim();
+        if (name) heading(/[:?]$/.test(name) ? name : `${name}:`);
+        rich(s.text, s.images || []);
+        codeFiles(s.files, (f) => { if ((f.name || '').trim()) add(run(f.name.trim(), { b: true }), { jc: 'left', keepNext: true }); });
         gap();
-      }
-
-      heading('For Faculty Use:', '', { jc: '' });
-      blank({ jc: '', markSize: compact ? 8 : 16, keepNext: true });
-      // keepNext in the first row stops the table splitting across two pages
-      blocks.push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc').replace(/(<w:trHeight [^>]*w:val=")(\d+)/g, (_, a, h) => a + Math.round(h * (step.marks || 1))));
-      blank(compact ? { markSize: 2 } : {}); // Word needs a paragraph after a table; it must not start a page of its own
+      };
+      for (const key of orderOf(d)) if (parts[key]) parts[key](); else own((d.extra || []).find((s) => s.id === key));
     }
   }
 
@@ -580,6 +606,6 @@
     return zip(entries);
   }
 
-  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, orderOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);

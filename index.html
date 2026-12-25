@@ -63,21 +63,23 @@
       <label class="note">Experiment type, only if your sheet has one <input data-k="expType" placeholder="Design and Development Experiment"></label>
     </div>
 
-    <section><h2>Aim:</h2><textarea data-k="aim" placeholder="To develop…"></textarea></section>
-    <section><h2>Learning Objective:</h2><p class="note">One per line. Bullets are added for you.</p><textarea data-k="objective"></textarea></section>
-    <section><h2>Tools:</h2><textarea data-k="tools" data-rich></textarea></section>
+    <div class="addrow"><button class="btn small addHeading">Add heading</button><span class="note">Add your own headings. Drag the dots beside any heading to move it.</span></div>
 
-    <section><h2>Theory:</h2>
+    <section data-s="aim"><h2>Aim:</h2><textarea data-k="aim" placeholder="To develop…"></textarea></section>
+    <section data-s="objective"><h2>Learning Objective:</h2><p class="note">One per line. Bullets are added for you.</p><textarea data-k="objective"></textarea></section>
+    <section data-s="tools"><h2>Tools:</h2><textarea data-k="tools" data-rich></textarea></section>
+
+    <section data-s="theory"><h2>Theory:</h2>
       <p class="note">Use the buttons, or type <code>-</code> for a bullet, <code>1.</code> for numbering, <code>**bold**</code>, <code>*italic*</code> and <code>| tables |</code>.</p>
       <textarea data-k="theory" class="tall" data-rich></textarea>
       <div class="thumbs" id="theoryImages"></div>
       <label class="btn small">Add diagram<input type="file" accept="image/*" multiple hidden data-pick="theoryImages"></label>
     </section>
 
-    <section><h2>Applications:</h2><textarea data-k="applications" data-rich></textarea></section>
-    <section><h2>Procedure:</h2><p class="note">One step per line. Numbers are added for you.</p><textarea data-k="procedure"></textarea></section>
+    <section data-s="applications"><h2>Applications:</h2><textarea data-k="applications" data-rich></textarea></section>
+    <section data-s="procedure"><h2>Procedure:</h2><p class="note">One step per line. Numbers are added for you.</p><textarea data-k="procedure"></textarea></section>
 
-    <section><h2><select data-k="codeLabel" aria-label="Heading for the code section"><option>Code</option><option>Command</option></select>:</h2>
+    <section data-s="code"><h2><select data-k="codeLabel" aria-label="Heading for the code section"><option>Code</option><option>Command</option></select>:</h2>
       <p class="note">Printed in two columns, or one for files of 6 lines or fewer. Paste each file separately, or load the files directly.</p>
       <div id="files"></div>
       <button id="addFile" class="btn small">Add file</button>
@@ -85,20 +87,37 @@
       <label class="check"><input type="checkbox" data-k="stripBlank"> Remove blank lines in code</label>
     </section>
 
-    <section><h2>Output:</h2>
+    <section data-s="output"><h2>Output:</h2>
       <p class="note laptop">Take a screenshot with Win + Shift + S, then press Ctrl + V anywhere on this page.</p>
       <div class="thumbs" id="images"></div>
       <label class="btn small">Add screenshots<input type="file" accept="image/*" multiple hidden data-pick="images"></label>
       <label class="check"><input type="checkbox" data-k="clearWhite"> Let the watermark show through white areas</label>
     </section>
 
-    <section><h2>Result and Discussion:</h2><p class="note">One point per line.</p><textarea data-k="result"></textarea></section>
-    <section><h2>Learning Outcomes:</h2><p class="note">One per line. <span class="lo">LO 7.1</span> and so on are added for you.</p><textarea data-k="lo"></textarea></section>
-    <section><h2>Course Outcomes:</h2><p class="note">One per line. <span class="co">CO 7.1</span> and so on are added for you.</p><textarea data-k="co"></textarea></section>
-    <section><h2>Conclusion:</h2><label class="note">Ruled lines left for handwriting <input data-k="lines" type="number" min="3" max="20" class="no"></label></section>
-    <section><h2>Viva Questions:</h2><p class="note">One per line. Numbers are added for you.</p><textarea data-k="viva"></textarea></section>
-    <section><h2>For Faculty Use:</h2><p class="note">The marks table is added automatically.</p></section>
+    <section data-s="result"><h2>Result and Discussion:</h2><p class="note">One point per line.</p><textarea data-k="result"></textarea></section>
+    <section data-s="lo"><h2>Learning Outcomes:</h2><p class="note">One per line. <span class="lo">LO 7.1</span> and so on are added for you.</p><textarea data-k="lo"></textarea></section>
+    <section data-s="co"><h2>Course Outcomes:</h2><p class="note">One per line. <span class="co">CO 7.1</span> and so on are added for you.</p><textarea data-k="co"></textarea></section>
+    <section data-s="conclusion"><h2>Conclusion:</h2><label class="note">Ruled lines left for handwriting <input data-k="lines" type="number" min="3" max="20" class="no"></label></section>
+    <section data-s="viva"><h2>Viva Questions:</h2><p class="note">One per line. Numbers are added for you.</p><textarea data-k="viva"></textarea></section>
+    <section data-s="faculty"><h2>For Faculty Use:</h2><p class="note">The marks table is added automatically.</p></section>
+    <div class="addrow"><button class="btn small addHeading">Add heading</button></div>
   </article>
+
+  <!-- app.js places this under the title of the open practical or report -->
+  <details class="ai" id="ai">
+    <summary>Get the content from an AI</summary>
+    <ol>
+      <li>Copy the prompt. It teaches the AI how this app wants headings, sub-headings, points, sub-points, tables and code.</li>
+      <li>Paste it into ChatGPT, Gemini, Claude or any other AI, with your topic or your own content.</li>
+      <li>Copy its whole answer and paste it here. Every section is filled in.</li>
+    </ol>
+    <label>Instructions for the AI, if you have any <textarea data-k="aiNotes" placeholder="Use Python and pandas. Explain linear regression with a small example."></textarea></label>
+    <label class="length">Length <select data-k="aiLength"><option value="short">Short, for fewer pages</option><option value="normal">Normal</option><option value="detailed">Detailed</option></select></label>
+    <div class="row"><button id="copyPrompt" class="btn primary">Copy prompt</button><button id="pasteAnswer" class="btn">Paste the answer</button></div>
+    <p class="note" id="aiNote" role="status"></p>
+    <details id="seePrompt"><summary>See the prompt</summary><textarea id="promptText" readonly aria-label="Prompt"></textarea></details>
+    <p class="note">AI can be wrong. Read the text and run the code before you submit it.</p>
+  </details>
 
   <article class="sheet" id="reportSheet" hidden>
     <img class="banner" alt="TCET, Department of Artificial Intelligence and Data Science">
@@ -115,8 +134,8 @@
 
     <section><h2>Team Members</h2><div id="members"></div><button id="addMember" class="btn small">Add member</button></section>
 
-    <section><h2>Sections</h2>
-      <p class="note">Empty sections are left out. Page numbers in the contents table are filled in for you.</p>
+    <section class="parts"><h2>Sections</h2>
+      <p class="note">Empty sections are left out. Page numbers in the contents table are filled in for you. Drag the dots beside a section to move it.</p>
       <label class="check"><input type="checkbox" data-k="contents"> Contents page</label>
       <label class="check"><input type="checkbox" data-k="numbered"> Number the headings, as in 1. ABSTRACT and 2.1 Background</label>
       <label class="check" id="newPages"><input type="checkbox" data-k="newPages"> Start each section on a new page</label>
@@ -142,6 +161,7 @@
 <script src="app/preview.js"></script>
 <script src="app/pdf.js"></script>
 <script src="app/parse.js"></script>
+<script src="app/prompt.js"></script>
 <script src="app/app.js"></script>
 </body>
 </html>

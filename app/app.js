@@ -25,10 +25,11 @@
   const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 
   // ---------- new practicals and reports ----------
-  // They start with the subject, team and text sizes of the one that was open.
+  // They start with the subject, team, headings and text sizes of the one that was open.
   const createPractical = (from = {}) => ({
     id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
     files: [{ name: '', code: '' }], images: [], theoryImages: [], stripBlank: true, clearWhite: false, lines: 4,
+    order: from.order && [...from.order], extra: (from.extra || []).map((s) => ({ ...section(s.name), id: s.id })), // the same headings, empty
   });
 
   const LAYOUTS = {
@@ -44,6 +45,7 @@
     },
   };
   const section = (name) => ({ name, text: '', images: [], files: [] });
+  const ownHeading = (name) => ({ id: newId(), ...section(name) });
   const layoutParts = (layout) => {
     const { reportType, numbered, newPages, sections } = LAYOUTS[layout];
     return { layout, reportType, numbered, newPages, sections: sections.map(section), ...Docx.defaultSizes({ kind: 'report', layout }) };
@@ -131,6 +133,8 @@
   }
 
   // ---------- editor ----------
+  const hasText = (p) => (isReport(p) ? p.sections.some(Docx.hasContent) : ['aim', 'objective', 'theory', 'procedure', 'result'].some((k) => (p[k] || '').trim()) || p.extra.some(Docx.hasContent));
+
   function grow(t) {
     if (t.tagName !== 'TEXTAREA' || t.closest('.file') || !t.offsetParent) return;
     t.style.height = 'auto';
@@ -139,12 +143,16 @@
 
   function show(p) {
     cur = p;
-    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p) }); // fills in what older drafts do not have
+    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p), aiLength: p.aiLength || (Docx.isCompact(p) ? 'short' : 'normal') }); // fills in what older drafts do not have
     const report = isReport(p);
+    if (!report) p.extra ||= [];
     $('#kindPractical').setAttribute('aria-pressed', !report);
     $('#kindReport').setAttribute('aria-pressed', report);
     $('#new').textContent = report ? 'New report' : 'New practical';
     $$('[data-for=report]').forEach((el) => { el.hidden = !report; });
+    $(report ? '#reportSheet .cover' : '#sheet .titleblock').after($('#ai'));
+    $('#ai').open = !hasText(p); // out of the way once there is something to edit
+    $('#aiNote').textContent = '';
     setTab(tab);
     $$('[data-k]').forEach((el) => {
       const v = p[el.dataset.k];
@@ -158,11 +166,13 @@
       renderMembers();
       renderSections();
     } else {
+      renderParts();
       renderFiles($('#files'), p, true);
       renderImages($('#images'), p, 'images');
       renderImages($('#theoryImages'), p, 'theoryImages', $('[data-k=theory]'));
     }
     renderList();
+    showPrompt();
     status('');
     if (tab === 'preview') draw();
   }
@@ -331,49 +341,172 @@
     }));
   }
 
-  let active = null; // the report section last typed in; pasted pictures go there
+  let active = null; // the section last typed in; pasted pictures go there
+
+  // One section with a name, text, pictures and code: in a report, or the user's own heading in a practical.
+  function partElement(s, move, remove) {
+    const el = document.createElement('div');
+    el.className = 'part';
+    el.innerHTML = '<header><input class="name" placeholder="Heading" aria-label="Heading"><button class="x up">Move up</button><button class="x down">Move down</button><button class="x del">Remove</button></header>' +
+      '<textarea class="text" aria-label="Text"></textarea><div class="thumbs"></div><div class="files"></div>' +
+      '<label class="btn small">Add pictures<input type="file" accept="image/*" multiple hidden></label><button class="btn small code">Add code</button><label class="btn small">Load code files<input type="file" multiple hidden></label>';
+    const name = $('.name', el), text = $('.text', el), thumbs = $('.thumbs', el), files = $('.files', el);
+    const [pick, load] = $$('input[type=file]', el);
+    name.value = s.name; text.value = s.text;
+    addTools(text);
+    addGrip(el, () => name.value.trim() || 'this section');
+    name.oninput = () => { s.name = name.value; showPrompt(); changed(); };
+    text.oninput = () => { s.text = text.value; grow(text); changed(); };
+    const add = (list) => addImages(list, thumbs, s, 'images', text);
+    el.addEventListener('focusin', () => { active = add; });
+    pick.onchange = async () => { await add([...pick.files]); pick.value = ''; };
+    $('.code', el).onclick = () => addFile(files, s);
+    load.onchange = () => loadCode(load, files, s);
+    $('.up', el).onclick = () => move(-1);
+    $('.down', el).onclick = () => move(1);
+    $('.del', el).onclick = () => { if (!Docx.hasContent(s) || confirm(`Remove "${s.name || 'this section'}" and everything in it?`)) remove(); };
+    renderFiles(files, s);
+    renderImages(thumbs, s, 'images', text);
+    return el;
+  }
+
   function renderSections() {
     active = null;
-    $('#sections').replaceChildren(...cur.sections.map((s, i) => {
-      const el = document.createElement('div');
-      el.className = 'part';
-      el.innerHTML = '<header><input class="name" placeholder="Section name" aria-label="Section name"><button class="x up">Move up</button><button class="x down">Move down</button><button class="x del">Remove</button></header>' +
-        '<textarea class="text" aria-label="Section text"></textarea><div class="thumbs"></div><div class="files"></div>' +
-        '<label class="btn small">Add pictures<input type="file" accept="image/*" multiple hidden></label><button class="btn small code">Add code</button><label class="btn small">Load code files<input type="file" multiple hidden></label>';
-      const name = $('.name', el), text = $('.text', el), thumbs = $('.thumbs', el), files = $('.files', el);
-      const [pick, load] = $$('input[type=file]', el);
-      name.value = s.name; text.value = s.text;
-      addTools(text);
-      name.oninput = () => { s.name = name.value; changed(); };
-      text.oninput = () => { s.text = text.value; grow(text); changed(); };
-      const add = (list) => addImages(list, thumbs, s, 'images', text);
-      el.addEventListener('focusin', () => { active = add; });
-      pick.onchange = async () => { await add([...pick.files]); pick.value = ''; };
-      $('.code', el).onclick = () => addFile(files, s);
-      load.onchange = () => loadCode(load, files, s);
-      const move = (by) => () => { cur.sections.splice(i + by, 0, cur.sections.splice(i, 1)[0]); renderSections(); changed(); };
+    const all = cur.sections;
+    $('#sections').replaceChildren(...all.map((s, i) => {
+      const el = partElement(s,
+        (by) => { all.splice(i + by, 0, all.splice(i, 1)[0]); renderSections(); changed(); },
+        () => { all.splice(i, 1); renderSections(); changed(); });
+      el.dataset.s = i;
       $('.up', el).disabled = i === 0;
-      $('.down', el).disabled = i === cur.sections.length - 1;
-      $('.up', el).onclick = move(-1);
-      $('.down', el).onclick = move(1);
-      $('.del', el).onclick = () => {
-        if (Docx.hasContent(s) && !confirm(`Remove "${s.name || 'this section'}" and everything in it?`)) return;
-        cur.sections.splice(i, 1); renderSections(); changed();
-      };
-      renderFiles(files, s);
-      renderImages(thumbs, s, 'images', text);
+      $('.down', el).disabled = i === all.length - 1;
       return el;
     }));
     $$('#sections .text').forEach(grow);
   }
 
+  // Puts the parts of a practical in their order, with the user's own headings among them.
+  function renderParts() {
+    active = null;
+    $$('#sheet > .part').forEach((el) => el.remove());
+    const end = $$('#sheet > .addrow').pop();
+    for (const key of Docx.orderOf(cur)) {
+      const s = cur.extra.find((x) => x.id === key);
+      const el = s ? partElement(s, (by) => step(el, by), () => { cur.extra.splice(cur.extra.indexOf(s), 1); renderParts(); showPrompt(); changed(); }) : $(`#sheet > [data-s=${key}]`);
+      if (s) el.dataset.s = key;
+      end.before(el);
+    }
+    $$('#sheet .part .text').forEach(grow);
+  }
+
+  // ---------- moving sections ----------
+  const partsBeside = (el) => [...el.parentElement.children].filter((c) => c.dataset.s !== undefined);
+
+  // Saves the order now on the page.
+  function reordered(el) {
+    const now = partsBeside(el).map((c) => c.dataset.s);
+    if (isReport(cur)) {
+      const was = cur.sections, at = now.indexOf(el.dataset.s);
+      cur.sections = now.map((i) => was[i]);
+      renderSections();
+      el = $('#sections').children[at];
+    } else cur.order = now;
+    showPrompt();
+    changed();
+    return el;
+  }
+  // The neighbours move, never the section itself: taking it off the page would end the drag or the focus.
+  function step(el, by) {
+    const list = partsBeside(el), other = list[list.indexOf(el) + by];
+    if (!other) return;
+    if (by < 0) el.after(other); else el.before(other);
+    el = reordered(el);
+    el.scrollIntoView({ block: 'nearest' });
+    return el;
+  }
+
+  function addGrip(el, name) {
+    const grip = document.createElement('button');
+    grip.type = 'button';
+    grip.className = 'grip';
+    grip.title = 'Drag to move';
+    grip.innerHTML = '<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="2" r="1.6"/><circle cx="8" cy="2" r="1.6"/><circle cx="2" cy="8" r="1.6"/><circle cx="8" cy="8" r="1.6"/><circle cx="2" cy="14" r="1.6"/><circle cx="8" cy="14" r="1.6"/></g></svg>';
+    const label = () => grip.setAttribute('aria-label', `Move ${name()}. Drag, or press the up and down arrow keys`);
+    label();
+    grip.onfocus = label;
+    grip.onkeydown = (e) => {
+      const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      const moved = step(el, by);
+      if (moved) $('.grip', moved).focus();
+    };
+    grip.onpointerdown = (e) => { if (!e.button) drag(e, el, grip); };
+    el.append(grip);
+  }
+
+  // While a section is dragged the page folds up to its headings, so that nothing is far away.
+  function drag(e, el, grip) {
+    const sheet = el.closest('.sheet'), from = e.clientY, before = partsBeside(el).map((c) => c.dataset.s).join();
+    let y = from, frame = 0;
+    const middle = (c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; };
+    const place = () => {
+      el.style.transform = '';
+      for (;;) {
+        const list = partsBeside(el), i = list.indexOf(el);
+        if (i > 0 && y < middle(list[i - 1])) el.after(list[i - 1]);
+        else if (i < list.length - 1 && y > middle(list[i + 1])) el.before(list[i + 1]);
+        else break;
+      }
+      el.style.transform = `translateY(${y - middle(el)}px)`;
+    };
+    const tick = () => { // scrolls when the pointer is near the top or bottom of the screen
+      const list = partsBeside(el), top = $('.bar').getBoundingClientRect().bottom + 70, bottom = innerHeight - 150;
+      if (y < top && list[0].getBoundingClientRect().top < top) scrollBy(0, -7);
+      else if (y > bottom && list[list.length - 1].getBoundingClientRect().bottom > bottom) scrollBy(0, 7);
+      place();
+      frame = requestAnimationFrame(tick);
+    };
+    const fold = () => {
+      document.body.classList.add('arranging');
+      sheet.classList.add('folded');
+      el.classList.add('held');
+      const to = scrollY + middle(el) - y; // keeps the heading under the finger
+      if (to < 0) sheet.style.marginTop = `${-to}px`;
+      scrollTo(0, Math.max(0, to));
+      tick();
+    };
+    const move = (m) => { y = m.clientY; if (!frame && Math.abs(y - from) > 4) fold(); };
+    const end = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      if (!frame) return;
+      cancelAnimationFrame(frame);
+      document.body.classList.remove('arranging');
+      sheet.classList.remove('folded');
+      el.classList.remove('held');
+      el.style.transform = sheet.style.marginTop = '';
+      $$('textarea', sheet).forEach(grow);
+      if (partsBeside(el).map((c) => c.dataset.s).join() !== before) el = reordered(el);
+      scrollTo(0, scrollY + el.getBoundingClientRect().top - $('.bar').offsetHeight - 16);
+    };
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  }
+
   // ---------- events ----------
   $$('[data-rich]').forEach(addTools);
+  $$('#sheet > [data-s]').forEach((el) => addGrip(el, () => ($('h2 select', el) || $('h2', el)).value || $('h2', el).textContent.replace(':', '')));
   $$('[data-k]').forEach((el) => el.addEventListener('input', () => {
     if (el.dataset.k === 'layout') { changeLayout(el.value); show(cur); changed(); return; }
     cur[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.k === 'compact') show(cur);
     grow(el);
+    showPrompt();
     changed();
   }));
   const toPractical = (files, key) => addImages(files, $(`#${key}`), cur, key, key === 'theoryImages' ? $('[data-k=theory]') : undefined);
@@ -382,6 +515,17 @@
   $('#loadCode').onchange = (e) => loadCode(e.target, $('#files'), cur, true);
   $('#addMember').onclick = () => { cur.members.push({ roll: '', name: '' }); renderMembers(); changed(); $('.member:last-child input').focus(); };
   $('#addSection').onclick = () => { cur.sections.push(section('')); renderSections(); changed(); $('.part:last-child .name').focus(); };
+  $$('.addHeading').forEach((b) => {
+    b.onclick = () => { // goes above the conclusion, ready to be named and moved
+      const s = ownHeading(''), order = Docx.orderOf(cur);
+      order.splice(order.indexOf('conclusion'), 0, s.id);
+      cur.extra.push(s);
+      cur.order = order;
+      renderParts();
+      changed();
+      $(`#sheet > [data-s="${s.id}"] .name`).focus();
+    };
+  });
   $('#new').onclick = async () => {
     if (timer) await save();
     const p = create(cur.kind || 'practical', cur);
@@ -396,7 +540,7 @@
   $('#kindReport').onclick = switchKind('report');
 
   function takePictures(pics, target) {
-    if (!isReport(cur)) return toPractical(pics, target?.matches?.('[data-k=theory]') ? 'theoryImages' : 'images');
+    if (!isReport(cur) && !(active && target?.closest?.('.part'))) return toPractical(pics, target?.matches?.('[data-k=theory]') ? 'theoryImages' : 'images');
     if (active) return active(pics);
     status('Click inside a section first, then paste the picture.');
   }
@@ -418,7 +562,7 @@
       sheet.classList.remove('dropping');
       const part = e.target.closest?.('.part');
       if (part) part.dispatchEvent(new Event('focusin'));
-      takePictures([...e.dataTransfer.files].filter((f) => f.type.startsWith('image/')));
+      takePictures([...e.dataTransfer.files].filter((f) => f.type.startsWith('image/')), part);
     });
   });
 
@@ -453,10 +597,10 @@
   };
   $('#pasteText').oninput = (e) => {
     const report = isReport(cur);
-    parsed = report ? Parse.parseReport(e.target.value) : Parse.parsePractical(e.target.value);
+    parsed = report ? Parse.parseReport(e.target.value) : Parse.parsePractical(e.target.value, cur.extra.map((s) => s.name));
     const found = report
       ? [...Object.keys(COVER).filter((k) => parsed[k]).map((k) => COVER[k]), ...parsed.sections.map((s) => (s.files ? `${s.name} (${count(s.files.length)})` : s.name))]
-      : Object.keys(NAMES).filter((k) => parsed[k]).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k]));
+      : [...Object.keys(NAMES).filter((k) => parsed[k]).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k])), ...(parsed.extra || []).map((s) => s.name)];
     $('#pasteOk').disabled = !found.length;
     $('#pasteFound').textContent = found.length ? `Found: ${found.join(', ')}` : e.target.value.trim() ? `No headings found. Put each heading, such as "${report ? 'Abstract' : 'Theory:'}", on its own line.` : '';
   };
@@ -471,10 +615,41 @@
         const i = cur.sections.findIndex((x) => key(x) === key(s));
         if (i >= 0) { Object.assign(cur.sections[i], s); at = i + 1; } else cur.sections.splice(at++, 0, { ...section(s.name), ...s });
       }
-    } else Object.assign(cur, parsed);
+    } else {
+      const { extra = [], ...rest } = parsed;
+      Object.assign(cur, rest);
+      const order = Docx.orderOf(cur), ids = {};
+      for (const { name, key, after, text } of extra) {
+        let s = cur.extra.find((x) => x.name.trim().toLowerCase() === name.toLowerCase());
+        if (!s) {
+          cur.extra.push(s = ownHeading(name));
+          order.splice(after ? order.indexOf(ids[after] || after) + 1 : 0, 0, s.id);
+        }
+        ids[key] = s.id;
+        s.text = text;
+      }
+      cur.order = order;
+    }
     show(cur);
     changed();
   });
+
+  // ---------- content from an AI ----------
+  function showPrompt() { if ($('#seePrompt').open) $('#promptText').value = Prompt.build(cur); }
+  $('#seePrompt').addEventListener('toggle', showPrompt);
+  $('#ai').addEventListener('toggle', () => grow($('[data-k=aiNotes]')));
+  $('#pasteAnswer').onclick = () => $('#openPaste').click();
+  $('#copyPrompt').onclick = async () => {
+    const prompt = Prompt.build(cur);
+    try { await navigator.clipboard.writeText(prompt); } catch { // blocked by the browser: copy it the old way
+      $('#seePrompt').open = true;
+      $('#promptText').value = prompt;
+      $('#promptText').select();
+      if (!document.execCommand('copy')) { $('#aiNote').textContent = 'Could not copy. Select the prompt below and copy it.'; return; }
+    }
+    const code = !isReport(cur) && cur.files.some((f) => f.code.trim());
+    $('#aiNote').textContent = `Prompt copied${code ? ', with your code in it' : ''}. Paste it into an AI chat${trim('title') ? '' : ' and add your topic, as there is no title here yet'}.`;
+  };
 
   // ---------- preview ----------
   let tab = 'edit';

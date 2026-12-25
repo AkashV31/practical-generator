@@ -9,6 +9,14 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 - **Laptop:** double-click `index.html`, or open the website.
 - **Phone:** open the website. To keep it like an app, choose *Add to Home screen* in the browser menu. After the first visit it also opens without internet.
 
+## Your own headings and their order
+
+**Add heading** gives a practical a heading of your own, with text, tables, pictures and code. Drag the dots beside any heading to move it; the page folds down to its headings while you drag. The arrow keys work on the dots too. A new practical starts with the same headings in the same order. Reports work the same way.
+
+## Get the content from an AI
+
+**Get the content from an AI**, under the title, copies a prompt that teaches any AI chat the notation below, with your headings in your order. Paste it into the chat with your topic or your own content, then paste the whole answer back with **Paste the answer**. Team names and roll numbers are not put in the prompt; code you have already added to a practical is.
+
 ## Fewer pages
 
 The **Fewer pages** box is ticked by default (on a phone, tap *Layout* to find it). It closes the gaps between sections, puts pictures side by side, and lets report sections follow each other. Pictures, code (down to 8 pt) and the marks table are made smaller only when that saves a page. Untick it for the roomier college look. A picture you set to full or half width keeps that size.
@@ -27,7 +35,7 @@ To update the website later, upload the changed files again. The new version app
 | Type | Get |
 |---|---|
 | `## Name` | sub-heading |
-| `- text` | bullet |
+| `- text`, `  - text` | bullet, sub-point |
 | `1. text` | numbered list |
 | `**text**`, `*text*` | bold, italic |
 | `\| a \| b \|` | table |

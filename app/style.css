@@ -62,6 +62,35 @@ main { min-width: 0; padding: 0 24px 60px; }
 .titleblock .note input { width: 280px; margin-left: 6px; }
 .sheet .note input { font: inherit; color: var(--ink); }
 .note code { font-family: Consolas, monospace; background: var(--desk); padding: 0 4px; border-radius: 3px; }
+.ai { margin: 18px 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: #f3f5fc; font: 400 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+.ai summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.ai ol { margin: 8px 0 12px; padding-left: 22px; }
+.ai label { display: block; margin: 0 0 10px; }
+.ai textarea { display: block; width: 100%; min-height: 58px; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+.ai select { margin-left: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+.ai .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ai .note { margin: 8px 0 0; }
+#seePrompt { margin-top: 8px; }
+#seePrompt summary { font-weight: 400; }
+#seePrompt textarea { height: 260px !important; font: 12.5px/1.45 Consolas, monospace; }
+.addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 18px; }
+.addrow .note { margin: 0; }
+
+/* the dots that move a section, and the page folded to its headings while one is dragged */
+.sheet [data-s] { position: relative; }
+.grip { position: absolute; top: -7px; right: -44px; display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 6px; background: none; color: #8a93b0; cursor: grab; touch-action: none; }
+.part .grip { top: 11px; }
+.grip:hover { background: var(--desk); color: var(--navy); }
+.arranging { overflow-anchor: none; user-select: none; -webkit-user-select: none; }
+.arranging, .arranging .grip { cursor: grabbing; }
+.arranging main { padding-bottom: 100vh; }
+.folded > :not([data-s]):not(.parts), .folded [data-s] > :not(h2):not(header):not(.grip), .folded header .x, .folded .parts > :not(#sections) { display: none !important; }
+.sheet.folded [data-s] { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.sheet.folded [data-s] + [data-s] { margin-top: 6px; }
+.folded h2, .folded header { margin: 0 !important; padding-right: 36px; pointer-events: none; }
+.folded .parts { margin-top: 0; }
+.folded .grip, .folded .part .grip { top: 4px; right: 4px; }
+.folded .held { z-index: 1; border-color: var(--navy) !important; box-shadow: 0 6px 18px rgb(28 36 64 / .25); }
 .check { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0 10px; }
 
 .file { margin-bottom: 14px; }
@@ -157,6 +186,10 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
   .tools { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px 4px; padding: 0 14px; scrollbar-width: none; }
   .tools .x { flex: none; padding: 9px 12px; }
   .part header .x { padding: 9px 11px; }
+  .grip { top: -11px; right: -10px; width: 44px; height: 44px; }
+  .part header { padding-right: 38px; }
+  .part .grip { top: 13px; }
+  .folded .grip, .folded .part .grip { top: 0; right: 0; }
   .sheet .part .name { flex-basis: 100%; }
   .file header { flex-wrap: wrap; }
   .file header .check { min-height: 0; }
