@@ -41,6 +41,15 @@ main { min-width: 0; padding: 0 24px 60px; }
 .actions { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; }
 #status { flex: 1; min-width: 120px; color: var(--muted); font-size: 13px; }
 .phone { display: none; }
+.btn.icon { display: grid; place-items: center; width: 38px; height: 37px; padding: 0; }
+
+/* the editor and the pages next to each other */
+body.both { grid-template-columns: 204px 1fr; }
+body.both main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; column-gap: 16px; padding: 0 16px 60px; }
+body.both .bar { grid-column: 1 / -1; width: 100%; max-width: none; }
+body.both .sheet { grid-area: 2 / 1; width: 100%; max-width: none; margin: 0; padding: 14px 46px 60px 26px; }
+body.both .banner { width: 100%; margin: 0 0 20px; }
+body.both #preview { grid-area: 2 / 2; align-self: start; position: sticky; top: var(--bar, 100px); width: 100%; height: calc(100vh - var(--bar, 100px)); max-width: none; margin: 0; padding-right: 6px; overflow-y: auto; }
 
 /* the sheet mimics the printed page */
 .sheet { position: relative; max-width: 860px; margin: 0 auto; background: #fff; border: 1px solid var(--line); padding: 14px 60px 60px; font-family: "Practical Serif", "Times New Roman", serif; font-size: 17px; line-height: 1.3; }
@@ -126,6 +135,7 @@ body:not(.advanced) :is(.adv, .grip, #sheet > section > .del, #sheet > .part hea
 .thumbs figure { margin: 0; width: calc(50% - 6px); border: 1px solid var(--line); border-radius: 4px; padding: 6px; }
 .thumbs figure.full { width: 100%; }
 .thumbs img { display: block; max-width: 100%; max-height: 340px; margin: 0 auto; }
+.sheet .thumbs .caption { display: block; width: 100%; margin-top: 6px; padding: 4px 7px; font: 13px "Segoe UI", system-ui, sans-serif; }
 .thumbs figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 6px; font: 13px "Segoe UI", system-ui, sans-serif; color: var(--muted); }
 .thumbs figcaption span { flex: 1; }
 .thumbs .x:not(.del):hover { color: var(--navy); }
@@ -138,6 +148,27 @@ dialog p { margin: 0 0 10px; }
 dialog textarea { width: 100%; height: 46vh; font: 13.5px/1.45 Consolas, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 0 0; padding: 0; }
 
+/* editing a picture */
+.paper { margin: 12px 0; padding: 14px 8%; max-height: 38vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.paper img { display: inline-block; max-width: 100%; vertical-align: top; }
+.fields { display: grid; gap: 10px; }
+.fields label { display: grid; grid-template-columns: 170px minmax(0, 1fr) 84px; align-items: center; gap: 10px; }
+.fields .check { display: flex; margin: 0; font-size: 14px; color: var(--ink); }
+.fields select { grid-column: 2 / -1; min-width: 0; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+.fields output { color: var(--muted); text-align: right; }
+.fields input[type=range] { width: 100%; accent-color: var(--navy); }
+
+/* cropping */
+.stage { position: relative; width: fit-content; max-width: 100%; margin: 14px auto; overflow: hidden; background: var(--desk); }
+.stage img { display: block; max-width: 100%; max-height: 58vh; }
+.frame-box { position: absolute; outline: 2px solid #fff; box-shadow: 0 0 0 9999px rgb(28 36 64 / .6); cursor: move; touch-action: none; }
+.handle { position: absolute; width: 30px; height: 30px; margin: -15px; padding: 0; border: 0; background: none; left: 50%; top: 50%; touch-action: none; }
+.handle::after { content: ""; position: absolute; inset: 8px; border: 2px solid var(--navy); border-radius: 3px; background: #fff; }
+.handle.l { left: 8px; } .handle.r { left: calc(100% - 8px); } .handle.t { top: 8px; } .handle.b { top: calc(100% - 8px); }
+.handle.l, .handle.r { cursor: ew-resize; } .handle.t, .handle.b { cursor: ns-resize; }
+.handle.l.t, .handle.r.b { cursor: nwse-resize; } .handle.r.t, .handle.l.b { cursor: nesw-resize; }
+
+@media (max-width: 1179px) { .wide-only { display: none; } }
 @media (max-width: 1080px) and (min-width: 821px) { body { grid-template-columns: 200px 1fr; } }
 
 /* phones and small tablets */
@@ -152,7 +183,7 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
   .menu { overflow: hidden; }
   #list .x { padding: 12px 10px; }
 
-  main { padding: 0 10px calc(104px + env(safe-area-inset-bottom)); }
+  main { padding: 0 10px calc(124px + env(safe-area-inset-bottom)); }
   .bar { gap: 8px; padding: 8px 0; }
   .bar > .tabs { flex: 1; }
   .bar > .tabs button { flex: 1; padding: 11px 6px; }
@@ -167,7 +198,8 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
 
   .actions { position: fixed; z-index: 4; inset: auto 0 0 0; gap: 6px 8px; padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--line); }
   .actions .btn { flex: 1; padding: 12px 4px; font-size: 13.5px; white-space: nowrap; }
-  #status { flex: 1 1 100%; min-height: 18px; font-size: 12.5px; line-height: 18px; }
+  #status { flex: 1 1 calc(100% - 112px); min-width: 0; font-size: 12.5px; line-height: 16px; }
+  .actions .btn.icon { flex: none; width: 48px; height: 36px; padding: 0; }
 
   /* 16px or more stops iPhones zooming in when a box is tapped */
   .sheet :is(input, textarea, select):not(#x), .sizes input, dialog textarea { font-size: 16px; }
@@ -179,7 +211,6 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
   .titleblock .note input { display: block; width: 100%; margin: 4px 0 0; }
   .btn.small { padding: 10px 13px; margin: 6px 6px 0 0; }
   .kinds button { padding: 12px 6px !important; }
-  #status:empty { display: none; }
   .check { margin: 10px 0 0; min-height: 32px; }
   .check input { width: 19px; height: 19px; }
   #reportSheet .check { min-height: 36px; }
@@ -200,6 +231,8 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
   .thumbs figure.half { width: calc(50% - 6px); }
   .cover { grid-template-columns: 1fr; }
   dialog { width: 100vw; max-width: 100vw; padding: 16px; }
+  .fields label { grid-template-columns: 1fr auto; gap: 4px 10px; }
+  .fields label:not(.check) :is(input, select) { grid-column: 1 / -1; grid-row: 2; font-size: 16px; min-height: 40px; }
   dialog menu .btn { flex: 1; padding: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .side { transition: none; } }

@@ -24,6 +24,7 @@
 
   // ---------- pictures ----------
   const jpegs = new WeakMap(); // <img> -> the JPEG it shows, so the PDF can reuse it untouched
+  const shown = new WeakMap(); // <img> -> the bytes of the picture in it
   const urlCache = new WeakMap(); // bytes -> { plain, clear }
   async function pictureUrl(img, clear) {
     const made = urlCache.get(img.bytes) || {};
@@ -93,7 +94,7 @@
     const el = make('div', 'dp');
     el.style.fontSize = pt(size);
     el.style.lineHeight = LINE * num(spacing, 'line', 240) / 240;
-    el.style.textAlign = { both: 'justify', center: 'center' }[jc] || 'left';
+    el.style.textAlign = { both: 'justify', center: 'center', right: 'right' }[jc] || 'left';
 
     if (jc === 'both') el.style.wordSpacing = '-0.03em'; // Word squeezes spaces a little to fit one more word
     if (kid(pr, 'textAlignment')) el.classList.add('tops');
@@ -118,6 +119,7 @@
         const id = drawing.getElementsByTagNameNS('*', 'blip')[0].getAttribute('r:embed').replace('rIdImg', '');
         const img = make('img');
         img.src = ctx.urls[id - 1];
+        shown.set(img, ctx.images[id - 1].bytes);
         if (ctx.images[id - 1].mime === 'image/jpeg') jpegs.set(img, ctx.images[id - 1].bytes);
         img.alt = '';
         img.style.width = pt(ext.getAttribute('cx') / 12700);
@@ -355,7 +357,7 @@
   // Lays the document out. Returns the page elements and the page each report section starts on.
   async function build(d, tpl, step) {
     await loadFonts();
-    const { xml, images, lists } = Docx.buildDocument(d, tpl, {}, step);
+    const { xml, images, lists, from } = Docx.buildDocument(d, tpl, {}, step);
     const pictures = await templateArt(d, tpl);
     const urls = await Promise.all(images.map((img) => (img.part ? washed[img.part] : pictureUrl(img, d.clearWhite))));
     const body = new DOMParser().parseFromString(xml, 'application/xml').documentElement.firstElementChild;
@@ -374,11 +376,16 @@
       sections.push({ blocks, cols, right, space, width: cols > 1 ? (total - space) / 2 : total });
       blocks = [];
     };
-    for (const el of body.children) {
-      if (el.localName === 'sectPr') close(el);
-      else if (el.localName === 'tbl') blocks.push(tableBlock(el, ctx));
-      else { blocks.push(paragraph(el, ctx)); const s = kid(el, 'pPr', 'sectPr'); if (s) close(s); }
-    }
+    [...body.children].forEach((el, i) => {
+      if (el.localName === 'sectPr') { close(el); return; }
+      const block = (el.localName === 'tbl' ? tableBlock : paragraph)(el, ctx);
+      // lets a click on the page find the box and the line it was typed in
+      block.el.dataset.part = from[i].part;
+      if (from[i].line !== undefined) { block.el.dataset.line = from[i].line; block.el.dataset.end = from[i].end; }
+      blocks.push(block);
+      const s = kid(el, 'pPr', 'sectPr');
+      if (s) close(s);
+    });
 
     const host = make('div', 'measure page');
     document.body.append(host);
@@ -433,5 +440,5 @@
   // What the Word file needs to match the preview: page numbers for the contents page and the chosen step.
   const plan = async (d, tpl) => { const { refs, step } = await best(d, tpl); return { refs, step }; };
 
-  root.Preview = { render, plan, bytesOf, jpegOf: (img) => jpegs.get(img) };
+  root.Preview = { render, plan, bytesOf, jpegOf: (img) => jpegs.get(img), bytesIn: (img) => shown.get(img) };
 })(this);

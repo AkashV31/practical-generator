@@ -96,6 +96,9 @@
   }
 
   // What may be tightened to save a page, each from the college look to the smallest. The preview picks the values.
+  // The college headings that can hold pictures. In all but the output, "[image 1]" in the text says where each goes.
+  const PICTURE_PARTS = ['objective', 'tools', 'theory', 'applications', 'procedure', 'output', 'result', 'lo', 'co', 'conclusion', 'viva'];
+  const picturesOf = (d, part) => (part === 'theory' ? d.theoryImages : part === 'output' ? d.images : (d.pics || {})[part]) || [];
   const isRemoved = (d, part) => (d.hidden || []).includes(part); // a college heading the user took out; its content is kept
   const lineSpaceOf = (d) => Math.min(3, Math.max(1, +d.lineSpace || 1.5)); // between the ruled lines of the conclusion
 
@@ -103,9 +106,9 @@
     if (!isCompact(d)) return {};
     const practical = kindOf(d) === 'practical';
     const inUse = (part, list) => (isRemoved(d, part) ? [] : list);
-    const parts = practical ? [{ images: inUse('output', d.images), theoryImages: inUse('theory', d.theoryImages), files: inUse('code', d.files) }, ...(d.extra || [])] : d.sections || [];
+    const parts = practical ? [{ images: PICTURE_PARTS.flatMap((k) => inUse(k, picturesOf(d, k))), files: inUse('code', d.files) }, ...(d.extra || [])] : d.sections || [];
     const out = {};
-    if (parts.some((p) => [...(p.images || []), ...(p.theoryImages || [])].some((i) => !i.size))) out.picture = PICTURE_STEPS.map((_, i) => i);
+    if (parts.some((p) => (p.images || []).some((i) => !i.size && !i.width))) out.picture = PICTURE_STEPS.map((_, i) => i);
     if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
     if (practical && !isRemoved(d, 'faculty')) out.marks = [1, 0.55]; // row height of the faculty marks table
     return out;
@@ -133,6 +136,7 @@
   // ---------- text -> lines ----------
 
   const linesOf = (s) => (s || '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+  const lineNumbers = (s) => (s || '').replace(/\r\n?/g, '\n').split('\n').flatMap((l, i) => (l.trim() ? [i] : [])); // where linesOf found them
   const BULLET = /^(\s*)[-*•●▪○◦]\s+(.*)$/;
   const NUMBER = /^(\s*)(\d{1,3})[.)]\s+(.*)$/;
   const unmark = (l) => l.trim().replace(/^[-*•●▪○◦]\s+/, '').replace(/^\d{1,3}[.)]\s+/, '');
@@ -154,6 +158,10 @@
     const geo = PAGES[kindOf(d)];
     const textWidth = geo.w - geo.left - geo.right;
     const blocks = [];
+    const from = []; // the part of the form each block comes from, for the preview
+    let part = report ? 'cover' : 'title';
+    let span = []; // the first and last line of its text, or picture of the output, that the next block shows
+    let figures = 0;
     const images = [];
     const lists = []; // start number of each numbered list; numId = index + 2 (1 is the bullet list)
     let sections = 0;
@@ -163,12 +171,13 @@
     const codeSize = step.codeSize || fullCode;
     const head = { b: true, sz: headSize * 2 };
 
+    const push = (b) => { blocks.push(b); from.push({ part, line: span[0], end: span[1] }); };
     const add = (runs, o) => {
       const p = para(runs, { before, ...o });
       const last = blocks[blocks.length - 1];
       if (report && p.before && last && last.after) { p.before = Math.max(p.before, last.after); last.after = 0; } // Word would add the two up
       before = 0;
-      blocks.push(p);
+      push(p);
       return p;
     };
     // One empty line before whatever comes next. Unlike a blank paragraph, Word drops it at the top of a page.
@@ -186,30 +195,47 @@
       sections++;
     }
 
+    // A row of pictures, with the captions of those that have one in a line below it.
+    function addPictures(runs, row, after, jc = 'center') {
+      const labels = row.filter((img) => (img.caption || '').trim()).map((img) => `Fig. ${++figures}: ${img.caption.trim()}`);
+      add(runs, { jc, after: labels.length ? 20 : after, alignTop: true, keepNext: labels.length > 0 });
+      if (labels.length) add(run(labels.join('      '), { sz: Math.max(6, textSize - 1) * 2 }), { jc, after });
+    }
+
     // As many pictures per row as fit. A picked size is kept; the others follow the current step.
     function packImages(list) {
       const space = 12700 * textSize / 4 + 6350, width = textWidth * EMU_PER_TWIP;
       const [share, tallest] = PICTURE_STEPS[step.picture || 0];
-      let row = '', used = 0;
-      const flush = () => { if (row) add(row, { jc: 'center', after: 60, alignTop: true }); row = ''; used = 0; };
+      let row = '', used = 0, inRow = [], side;
+      const flush = () => {
+        if (row) { if (part === 'output') span = [list.indexOf(inRow[0]), list.indexOf(inRow[inRow.length - 1])]; addPictures(row, inRow, compact ? 60 : 100, side); }
+        row = ''; used = 0; inRow = [];
+      };
+      const page = (geo.h - geo.top - geo.bottom) * EMU_PER_TWIP * 0.93; // the tallest a picture sized by hand can be
       for (const img of list) {
         images.push(img);
         let size;
-        if (img.size) size = fit(img, img.size, textWidth);
+        if (img.width) {
+          const k = Math.min(width * Math.min(1, img.width) / img.w, page / img.h);
+          size = { cx: Math.round(img.w * k), cy: Math.round(img.h * k) };
+        } else if (img.size) size = fit(img, img.size, textWidth);
         else {
           const several = list.length > 1;
           const k = Math.min(width * (several ? Math.min(share, 0.485) : share) / img.w, (several ? Math.min(tallest, MAX_HEIGHT.half) : tallest) / img.h, 9525); // 9525: actual size, never blown up
           size = { cx: Math.round(img.w * k), cy: Math.round(img.h * k) };
         }
-        if (row && used + space + size.cx > width) flush();
+        if (row && (used + space + size.cx > width || side !== (img.align || 'center'))) flush();
+        side = img.align || 'center';
         row += (row ? run(' ') : '') + pictureRun(images.length, size, d.clearWhite);
         used += (used ? space : 0) + size.cx;
+        inRow.push(img);
       }
       flush();
     }
 
     function placeImages(list) {
       if (compact) { packImages(list); return; }
+      if (list.some((img) => img.width || img.align)) { packImages(list.map((img) => (img.width ? img : { ...img, size: effectiveSize(img, list) }))); return; }
       const pics = list.map((img) => {
         images.push(img);
         const size = effectiveSize(img, list);
@@ -217,14 +243,16 @@
       });
       for (let i = 0; i < pics.length; i++) {
         const pair = pics[i].size === 'half' && pics[i + 1] && pics[i + 1].size === 'half';
-        add(pics[i].xml + (pair ? run(' ') + pics[++i].xml : ''), { jc: 'center', after: 100, alignTop: true });
+        const row = list.slice(i, i + (pair ? 2 : 1));
+        if (part === 'output') span = [i, i + row.length - 1];
+        addPictures(pics[i].xml + (pair ? run(' ') + pics[++i].xml : ''), row, 100);
       }
     }
 
     // rows hold ready-made runs; the first row is the heading
     function grid(rows, { widths, fill = 'D9EAF7', jc = 'left', height = 0, centre = false }) {
       const edge = (n) => `<w:${n} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`;
-      blocks.push(`<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a, b) => a + b, 0)}" w:type="dxa"/>${centre ? '<w:jc w:val="center"/>' : ''}<w:tblBorders>` +
+      push(`<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a, b) => a + b, 0)}" w:type="dxa"/>${centre ? '<w:jc w:val="center"/>' : ''}<w:tblBorders>` +
         ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(edge).join('') +
         '</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' +
         widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('') + '</w:tblGrid>' +
@@ -242,39 +270,61 @@
       grid(cells.map((r, ri) => r.map((c) => inline(c, { b: ri === 0 }))), { widths: Array(cols).fill(Math.floor(textWidth / cols)), fill: tableFill });
     }
 
+    // If line i says "[image n]", places that picture and gives the last line it used. Otherwise -1.
+    const MARKER = /^\[image (\d+)\]$/i;
+    function markedPicture(lines, nos, i, pics, used) {
+      let m = lines[i].trim().match(MARKER);
+      if (!m) return -1;
+      const group = [], first = i;
+      for (;;) {
+        const img = pics[m[1] - 1];
+        if (img && !used.has(img)) { used.add(img); group.push(compact || img.width ? img : { ...img, size: img.size || 'full' }); }
+        m = compact && (lines[i + 1] || '').trim().match(MARKER); // markers on consecutive lines share rows
+        if (!m) break;
+        i++;
+      }
+      span = [nos[first], nos[i]];
+      placeImages(group);
+      return i;
+    }
+    // Calls fn(line, n) for each line of a list, with its pictures in between and the unplaced ones after it.
+    function eachLine(text, pics, fn) {
+      const lines = linesOf(text), nos = lineNumbers(text), used = new Set();
+      let n = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const to = markedPicture(lines, nos, i, pics, used);
+        if (to >= 0) { i = to; continue; }
+        span = [nos[i], nos[i]];
+        fn(lines[i], n++);
+      }
+      span = [];
+      const rest = pics.filter((p) => !used.has(p));
+      if (rest.length) placeImages(rest);
+    }
+
     // Free text: paragraphs, "- " bullets, "1. " numbering, | tables |, [image 1], ``` code ```
     // `number` gives the number for each sub-heading of a numbered report section.
     function rich(text, pics = [], number) {
-      const lines = linesOf(text);
+      const lines = linesOf(text), nos = lineNumbers(text);
       const used = new Set();
       let list = 0, broken = true;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        const pic = line.trim().match(/^\[image (\d+)\]$/i);
-        if (pic) {
-          if (compact) { // markers on consecutive lines share rows
-            const group = [];
-            for (let m = pic; m; m = (lines[i + 1] || '').trim().match(/^\[image (\d+)\]$/i), m && i++) {
-              const one = pics[m[1] - 1];
-              if (one && !used.has(one)) { used.add(one); group.push(one); }
-            }
-            placeImages(group);
-            continue;
-          }
-          const img = pics[pic[1] - 1];
-          if (img && !used.has(img)) { used.add(img); placeImages([{ ...img, size: img.size || 'full' }]); }
-          continue;
-        }
+        const to = markedPicture(lines, nos, i, pics, used);
+        if (to >= 0) { i = to; continue; }
+        span = [nos[i], nos[i]];
         if (/^\s*\|.*\|$/.test(line)) {
           let end = i;
           while (end + 1 < lines.length && /^\s*\|.*\|$/.test(lines[end + 1])) end++;
+          span = [nos[i], nos[end]];
           table(lines.slice(i, end + 1));
           i = end;
           continue;
         }
         if (/^\s*(```|~~~)/.test(line)) {
-          const code = [];
+          const code = [], first = nos[i];
           while (++i < lines.length && !/^\s*(```|~~~)/.test(lines[i])) code.push(lines[i]);
+          span = [first, nos[Math.min(i, nos.length - 1)]];
           code.forEach((l) => add(run(l.replace(/\t/g, '    '), { sz: codeSize * 2 }), { jc: '', markSize: codeSize * 2 }));
           if (report && code.length) before = 120;
           continue;
@@ -299,12 +349,14 @@
           add(inline(n[3]), { num: list, ...itemGap });
         } else { add(inline(line.trim()), report ? { after: compact ? 40 : 120 } : {}); broken = true; }
       }
+      span = [];
       const rest = pics.filter((p) => !used.has(p));
       if (rest.length) placeImages(rest);
     }
 
     const section = (label, body) => { heading(label); body(); gap(); };
     const filled = (s) => linesOf(s).length > 0;
+    const has = (key) => filled(d[key]) || picturesOf(d, key).length > 0;
 
     // Each file is a name plus its code in two columns, or one if it is short.
     function codeFiles(list, name) {
@@ -328,7 +380,7 @@
     const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + tpl.documentTag + '<w:body>' +
       blocks.map((b) => (typeof b === 'string' ? b : paraXml(b))).join('') +
       sectPr(geo, { first: sections === 0, continuous: sections > 0 }) + '</w:body></w:document>';
-    return { xml, images, lists };
+    return { xml, images, lists, from };
 
     // ---------- report ----------
     function reportBody() {
@@ -389,9 +441,10 @@
       }
 
       // --- contents page ---
-      const list = (d.sections || []).filter(hasContent).map((s, i) => ({ ...s, name: (s.name || '').trim() || `Section ${i + 1}`, ref: `_sec${i + 1}` }));
+      const list = (d.sections || []).map((s, i) => ({ ...s, part: `s${i}` })).filter(hasContent).map((s, i) => ({ ...s, name: (s.name || '').trim() || `Section ${i + 1}`, ref: `_sec${i + 1}` }));
       const heading1 = { b: true, sz: headSize * 2 };
       if (d.contents !== false && list.length) {
+        part = 'contents';
         line(pbl ? 'Table of Contents' : 'INDEX', heading1, { jc: 'left', after: 160, newPage: true });
         const pageRef = (ref) => `<w:fldSimple w:instr=" PAGEREF ${ref} \\h ">${run(pageOf[ref] || '')}</w:fldSimple>`;
         grid([['Sr. No.', 'Content', 'Pg. No.'].map((t) => run(t, { b: true })), ...list.map((s, i) => [run(`${i + 1}`), run(s.name), pageRef(s.ref)])],
@@ -400,6 +453,7 @@
 
       // --- sections ---
       list.forEach((s, i) => {
+        part = s.part;
         const label = d.numbered ? `${i + 1}. ${s.name.replace(/^\d+[.)]\s*/, '').toUpperCase()}` : s.name;
         // In compact reports only the cover keeps a page to itself.
         const newPage = compact ? i === 0 && d.contents === false : i === 0 || !!d.newPages;
@@ -427,25 +481,25 @@
       } else add(run(`Experiment ${no} – ${(d.title || '').trim()}`, title), centred);
       gap();
 
-      const outcomes = (label, intro, code, text) => section(label, () => {
+      const outcomes = (label, intro, code, text, pics) => section(label, () => {
         add(run(intro), { keepNext: true });
-        linesOf(text).forEach((l, i) => add(run(`${code} ${+no || no}.${i + 1}:`, { b: true }) + run(' ') + inline(unlabel(l)), { num: 1 }));
+        eachLine(text, pics, (l, i) => add(run(`${code} ${+no || no}.${i + 1}:`, { b: true }) + run(' ') + inline(unlabel(l)), { num: 1 }));
       });
       const parts = {
         aim() { if (filled(d.aim)) { add(run('Aim:', { ...head, u: true }) + run(' ') + inline(linesOf(d.aim).map((l) => l.trim()).join(' '))); gap(); } },
         objective() {
-          if (filled(d.objective)) section('Learning Objective:', () => {
-            const l = linesOf(d.objective);
-            if (l.length === 1) add(inline(unmark(l[0]))); else l.forEach((x) => bullet(unmark(x)));
+          if (has('objective')) section('Learning Objective:', () => {
+            const one = linesOf(d.objective).filter((l) => !MARKER.test(l.trim())).length === 1;
+            eachLine(d.objective, picturesOf(d, 'objective'), (l) => { if (one) add(inline(unmark(l))); else bullet(unmark(l)); });
           });
         },
-        tools() { if (filled(d.tools)) section('Tools:', () => rich(d.tools)); },
-        theory() { if (filled(d.theory) || (d.theoryImages || []).length) section('Theory:', () => rich(d.theory, d.theoryImages || [])); },
-        applications() { if (filled(d.applications)) section('Applications:', () => rich(d.applications)); },
+        tools() { if (has('tools')) section('Tools:', () => rich(d.tools, picturesOf(d, 'tools'))); },
+        theory() { if (has('theory')) section('Theory:', () => rich(d.theory, picturesOf(d, 'theory'))); },
+        applications() { if (has('applications')) section('Applications:', () => rich(d.applications, picturesOf(d, 'applications'))); },
         procedure() {
-          if (filled(d.procedure)) section('Procedure:', () => {
+          if (has('procedure')) section('Procedure:', () => {
             const num = newList();
-            linesOf(d.procedure).forEach((l) => add(inline(unmark(l)), { num }));
+            eachLine(d.procedure, picturesOf(d, 'procedure'), (l) => add(inline(unmark(l)), { num }));
           });
         },
         code() {
@@ -457,10 +511,11 @@
           });
         },
         output() { if ((d.images || []).length) section('Output:', () => placeImages(d.images)); },
-        result() { if (filled(d.result)) section('Result and Discussion:', () => linesOf(d.result).forEach((l) => bullet(unmark(l)))); },
-        lo() { if (filled(d.lo)) outcomes('Learning Outcomes:', 'The student should have the ability to:', 'LO', d.lo); },
-        co() { if (filled(d.co)) outcomes('Course Outcomes:', 'Upon completion of the experiment, students will be able to:', 'CO', d.co); },
-        conclusion() { // ruled lines for handwriting
+        result() { if (has('result')) section('Result and Discussion:', () => eachLine(d.result, picturesOf(d, 'result'), (l) => bullet(unmark(l)))); },
+        lo() { if (has('lo')) outcomes('Learning Outcomes:', 'The student should have the ability to:', 'LO', d.lo, picturesOf(d, 'lo')); },
+        co() { if (has('co')) outcomes('Course Outcomes:', 'Upon completion of the experiment, students will be able to:', 'CO', d.co, picturesOf(d, 'co')); },
+        conclusion() { // typed, or ruled lines for handwriting
+          if (has('conclusion')) { section('Conclusion:', () => rich(d.conclusion, picturesOf(d, 'conclusion'))); return; }
           const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
           const ruled = { line: Math.round(lineSpaceOf(d) * 240), keepNext: true };
           heading('Conclusion:', '', { line: 360 });
@@ -472,16 +527,16 @@
           gap();
         },
         viva() {
-          if (!filled(d.viva)) return;
+          if (!has('viva')) return;
           heading('Viva Questions:');
-          linesOf(d.viva).forEach((l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
+          eachLine(d.viva, picturesOf(d, 'viva'), (l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
           gap();
         },
         faculty() {
           heading('For Faculty Use:', '', { jc: '' });
           blank({ jc: '', markSize: compact ? 8 : 16, keepNext: true });
           // keepNext in the first row stops the table splitting across two pages
-          blocks.push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc').replace(/(<w:trHeight [^>]*w:val=")(\d+)/g, (_, a, h) => a + Math.round(h * (step.marks || 1))));
+          push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc').replace(/(<w:trHeight [^>]*w:val=")(\d+)/g, (_, a, h) => a + Math.round(h * (step.marks || 1))));
           blank(compact ? { markSize: 2 } : {}); // Word needs a paragraph after a table; it must not start a page of its own
           gap();
         },
@@ -495,7 +550,11 @@
         codeFiles(s.files, (f) => { if ((f.name || '').trim()) add(run(f.name.trim(), { b: true }), { jc: 'left', keepNext: true }); });
         gap();
       };
-      for (const key of orderOf(d).filter((k) => !isRemoved(d, k))) if (parts[key]) parts[key](); else own((d.extra || []).find((s) => s.id === key));
+      for (const key of orderOf(d).filter((k) => !isRemoved(d, k))) {
+        part = key;
+        span = [];
+        if (parts[key]) parts[key](); else own((d.extra || []).find((s) => s.id === key));
+      }
     }
   }
 
@@ -610,6 +669,6 @@
     return zip(entries);
   }
 
-  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, orderOf, isRemoved, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);

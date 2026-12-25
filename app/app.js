@@ -76,27 +76,123 @@
 
   // ---------- saving ----------
   const status = (t) => { $('#status').textContent = t; };
+  let told = ''; // what the last change did, shown in place of "Saved"
 
   async function save() {
     clearTimeout(timer);
     timer = null;
     const p = cur;
     try {
-      if (db) { await store('readwrite', (s) => s.put(p)); status('Saved'); }
+      if (db) { await store('readwrite', (s) => s.put(p)); status(told || 'Saved'); }
     } catch (e) {
       status(`Could not save: ${e && e.message ? e.message : 'browser storage error'}. Download the Word file to keep your work.`);
     }
   }
-  function changed() {
+  function changed(message = '') {
     cur.updated = Date.now();
-    if (db) status('Saving…');
+    told = message;
+    if (message || db) status(message || 'Saving…');
+    noteChange();
     clearTimeout(timer);
     timer = setTimeout(save, 400);
     renderList();
-    if (tab === 'preview') { clearTimeout(drawing); drawing = setTimeout(draw, 250); }
+    if (tab !== 'edit') { clearTimeout(drawing); drawing = setTimeout(draw, Math.min(1500, Math.max(250, took * 1.5))); }
   }
   addEventListener('visibilitychange', () => { if (document.hidden && timer) save(); });
   addEventListener('pagehide', () => { if (timer) save(); });
+
+  // ---------- undo ----------
+  // Every step is a copy of the whole document. Text and picture bytes are shared between copies, so they stay small.
+  const isPlain = (v) => v && typeof v === 'object' && !ArrayBuffer.isView(v);
+  const copy = (v) => (Array.isArray(v) ? v.map(copy) : isPlain(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v);
+  const same = (a, b) => a === b || (isPlain(a) && isPlain(b) && Object.keys({ ...a, ...b }).every((k) => same(a[k], b[k])));
+  const past = new Map(); // document id -> { undo, redo, now }
+  let pause = 0, recorded = 0, travelling = false;
+  function historyOf(p) {
+    if (!past.has(p.id)) past.set(p.id, { undo: [], redo: [], now: copy(p) });
+    return past.get(p.id);
+  }
+  function record() {
+    clearTimeout(pause);
+    pause = 0;
+    const h = historyOf(cur);
+    h.undo.push(h.now);
+    if (h.undo.length > 100) h.undo.shift();
+    h.redo = [];
+    h.now = copy(cur);
+    recorded = Date.now();
+    renderUndo();
+  }
+  const finishTyping = () => { if (pause) record(); };
+  // Typing becomes a step at each short pause; anything else is a step at once.
+  function noteChange() {
+    if (travelling) return;
+    const e = window.event;
+    const typing = e && e.type === 'input' && e.target.matches?.('textarea, input:not([type=checkbox])');
+    if (!typing || Date.now() - recorded > 4000 && pause) { record(); return; }
+    if (!pause) recorded = Date.now();
+    clearTimeout(pause);
+    pause = setTimeout(record, 700);
+    renderUndo();
+  }
+  function renderUndo() {
+    const h = historyOf(cur);
+    $('#undo').disabled = !h.undo.length && !pause;
+    $('#redo').disabled = !h.redo.length || !!pause;
+  }
+  function travel(back) {
+    finishTyping();
+    const h = historyOf(cur), was = h.now, next = (back ? h.undo : h.redo).pop();
+    if (!next) return;
+    (back ? h.redo : h.undo).push(was);
+    h.now = next;
+    const typing = !!document.activeElement?.matches('.sheet textarea, .sheet input'), y = scrollY;
+    Object.keys(cur).forEach((k) => delete cur[k]);
+    Object.assign(cur, copy(next));
+    travelling = true;
+    show(cur);
+    changed(back ? 'Undone' : 'Redone');
+    travelling = false;
+    renderUndo();
+    scrollTo(0, y);
+    if (tab !== 'preview') reveal(was, next, typing);
+  }
+  // Brings what an undo changed into view, with the cursor there if the user was typing.
+  function reveal(was, next, typing) {
+    const key = Object.keys({ ...was, ...next }).find((k) => k !== 'updated' && !same(was[k], next[k]));
+    const place = { files: 'code', images: 'output', theoryImages: 'theory', lines: 'conclusion', lineSpace: 'conclusion' }[key];
+    let el, text;
+    if (key === 'sections' || key === 'extra') {
+      const a = was[key], b = next[key], i = b.findIndex((s, n) => !same(s, a[n]));
+      if (i >= 0) {
+        el = key === 'extra' ? collegeOrOwn(b[i].id) : $(`#sections > [data-s="${i}"]`);
+        if (a[i] && a[i].text !== b[i].text) { text = $('.text', el); key2(text, a[i].text, b[i].text); return; }
+      }
+    } else if (key === 'pics') el = collegeOrOwn(Object.keys(next.pics).find((k) => !same(was.pics[k], next.pics[k])));
+    else if (key === 'hidden') el = collegeOrOwn([...(was.hidden || []), ...(next.hidden || [])].find((k) => Docx.isRemoved(was, k) !== Docx.isRemoved(next, k)));
+    else if (key === 'members') el = $('#members');
+    else if (place) el = collegeOrOwn(place);
+    else {
+      text = $$(`[data-k=${key}]`).find((x) => x.offsetParent && x.closest('.sheet'));
+      if (text && text.matches('textarea')) { key2(text, was[key], next[key]); return; }
+      el = text;
+    }
+    if (el && el.offsetParent) el.scrollIntoView({ block: 'nearest' });
+
+    function key2(box, a = '', b = '') {
+      let end = 0;
+      while (end < Math.min(a.length, b.length) && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+      if (typing) { box.focus({ preventScroll: true }); box.setSelectionRange(b.length - end, b.length - end); }
+      showLine(box, b.slice(0, b.length - end).split('\n').length - 1);
+    }
+  }
+  const collegeOrOwn = (key) => $(`#sheet > [data-s="${key}"]`);
+  // Scrolls only when the line is out of sight.
+  function showLine(box, line) {
+    const r = box.getBoundingClientRect(), at = r.top + r.height * (line + 0.5) / box.value.split('\n').length;
+    if (box.closest('.file')) { box.scrollTop = Math.max(0, line * 18.2 - 120); box.scrollIntoView({ block: 'nearest' }); return; }
+    if (at < $('.bar').offsetHeight + 30 || at > innerHeight - 130) scrollBy(0, at - innerHeight / 2);
+  }
 
   // ---------- list ----------
   const labels = (p) => (isReport(p)
@@ -124,6 +220,7 @@
     if (p === cur) { clearTimeout(timer); timer = null; }
     if (db) await store('readwrite', (s) => s.delete(p.id));
     all = all.filter((x) => x !== p);
+    past.delete(p.id);
     if (p === cur) openKind(p.kind || 'practical', p); else renderList();
   }
 
@@ -141,11 +238,18 @@
     t.style.height = `${t.scrollHeight + 2}px`;
   }
 
+  const OTHER_PICTURES = Docx.PICTURE_PARTS.filter((k) => k !== 'theory' && k !== 'output'); // in p.pics
+  const refresh = (message) => { const y = scrollY; show(cur); scrollTo(0, y); changed(message); };
+
   function show(p) {
+    if (p !== cur) finishTyping();
     cur = p;
     Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p) }); // fills in what older drafts do not have
     const report = isReport(p);
-    if (!report) { p.extra ||= []; p.hidden ||= []; }
+    if (!report) {
+      p.extra ||= []; p.hidden ||= []; p.pics ||= {};
+      for (const key of OTHER_PICTURES) p.pics[key] ||= [];
+    }
     $('#kindPractical').setAttribute('aria-pressed', !report);
     $('#kindReport').setAttribute('aria-pressed', report);
     $('#new').textContent = report ? 'New report' : 'New practical';
@@ -168,10 +272,12 @@
       renderFiles($('#files'), p, true);
       renderImages($('#images'), p, 'images');
       renderImages($('#theoryImages'), p, 'theoryImages', $('[data-k=theory]'));
+      for (const key of OTHER_PICTURES) renderImages($(`[data-pics=${key}]`), p.pics, key, $(`#sheet [data-k=${key}]`));
     }
     renderList();
     status('');
-    if (tab === 'preview') draw();
+    renderUndo();
+    if (tab !== 'edit') { clearTimeout(drawing); drawing = setTimeout(draw, 0); }
   }
 
   // Code files of a practical or of one report section. `always` keeps one empty box open.
@@ -188,10 +294,9 @@
       one.onchange = () => { f.oneCol = one.checked; changed(); };
       code.oninput = () => { f.code = code.value; fitRows(); changed(); };
       $('.x', el).onclick = () => {
-        if (f.code.trim() && !confirm(`Remove ${f.name || 'this file'}?`)) return;
         owner.files.splice(i, 1);
         if (always && !owner.files.length) owner.files.push({ name: '', code: '' });
-        renderFiles(box, owner, always); changed();
+        renderFiles(box, owner, always); changed(`Removed ${f.name || 'the file'}. Undo brings it back.`);
       };
       return el;
     }));
@@ -219,30 +324,230 @@
       const size = text ? img.size || 'full' : Docx.effectiveSize(img, list);
       const url = URL.createObjectURL(new Blob([img.bytes], { type: img.mime }));
       made.push(url);
-      const again = () => { renderImages(box, owner, key, text); changed(); };
+      const again = (message) => { renderImages(box, owner, key, text); changed(message); };
       const el = document.createElement('figure');
-      el.className = size;
-      el.innerHTML = '<img alt=""><figcaption><span></span><button class="x size"></button><button class="x up">Move up</button><button class="x del">Remove</button></figcaption>';
+      el.className = img.width ? (img.width > 0.6 ? 'full' : 'half') : size;
+      el.innerHTML = '<img alt=""><input class="caption" placeholder="Caption, if you want one"><figcaption><span></span><button class="x size"></button><button class="x adv edit">Edit</button><button class="x cut">Crop</button><button class="x up">Move up</button><button class="x del">Remove</button></figcaption>';
       $('img', el).src = url;
       $('img', el).alt = `Picture ${i + 1}`;
       $('span', el).textContent = text ? `[image ${i + 1}]` : `${i + 1}`;
+      const caption = $('.caption', el);
+      caption.value = img.caption || '';
+      caption.setAttribute('aria-label', `Caption of picture ${i + 1}`);
+      caption.oninput = () => { img.caption = caption.value; changed(); };
+      $('.cut', el).onclick = async () => { const cut = await crop(img); if (cut && list.includes(img)) { list[list.indexOf(img)] = cut; again('Cropped. Undo brings the whole picture back.'); } };
       // With "Fewer pages" a picture is sized for you until you pick: automatic, full, half, automatic.
-      const next = !Docx.isCompact(owner.kind ? owner : cur) ? (size === 'full' ? 'half' : 'full') : { full: 'half', half: undefined }[img.size || ''] ?? (img.size ? undefined : 'full');
+      const next = img.width ? (Docx.isCompact(cur) ? undefined : 'full') : !Docx.isCompact(owner.kind ? owner : cur) ? (size === 'full' ? 'half' : 'full') : { full: 'half', half: undefined }[img.size || ''] ?? (img.size ? undefined : 'full');
       $('.size', el).textContent = next ? `Make ${next} width` : 'Size automatically';
-      $('.size', el).onclick = () => { img.size = next; again(); };
+      $('.size', el).onclick = () => { img.size = next; delete img.width; again(); };
+      $('.edit', el).onclick = () => editPicture(img);
       $('.up', el).hidden = !!text || i === 0; // marked pictures are ordered by their markers
       $('.up', el).onclick = () => { list.splice(i - 1, 0, list.splice(i, 1)[0]); again(); };
       $('.del', el).onclick = () => {
-        if (!confirm(`Remove picture ${i + 1}?`)) return;
         list.splice(i, 1);
         if (text) { // drop its marker and renumber the later ones
-          text.value = text.value.replace(/^\[image (\d+)\]\n?/gim, (m, n) => (+n === i + 1 ? '' : +n > i + 1 ? m.replace(n, n - 1) : m));
+          text.value = withoutMarker(text.value, i + 1);
           text.dispatchEvent(new Event('input'));
         }
-        again();
+        again(`Removed picture ${i + 1}. Undo brings it back.`);
       };
       return el;
     }));
+  }
+
+  // Takes "[image n]" out of a text and renumbers the later ones.
+  const withoutMarker = (text, n) => text.replace(/^\[image (\d+)\]\n?/gim, (m, k) => (+k === n ? '' : +k > n ? m.replace(k, k - 1) : m));
+
+  // Draws a picture again, inverted or lighter if asked. The one it came from is kept in `orig`, so both can be taken back.
+  async function applyLook(img) {
+    const { orig, ...rest } = img, base = orig || { bytes: img.bytes, mime: img.mime, w: img.w, h: img.h };
+    if (!img.invert && !img.light) return { ...rest, ...base };
+    const cut = await redraw(base, 0, 0, base.w, base.h, (g) => {
+      if (img.invert) { g.globalCompositeOperation = 'difference'; g.fillRect(0, 0, base.w, base.h); }
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = (img.light || 0) / 100;
+      g.fillRect(0, 0, base.w, base.h);
+    });
+    return { ...rest, ...cut, orig: base };
+  }
+  // A part of a picture as a new one. `paint` can draw over it, on white.
+  async function redraw({ bytes, mime }, x, y, w, h, paint) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    try {
+      const pic = new Image();
+      pic.src = url;
+      await pic.decode();
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      if (paint) g.fillRect(0, 0, w, h);
+      g.drawImage(pic, x, y, w, h, 0, 0, w, h);
+      if (paint) paint(g);
+      const blob = await new Promise((ok) => c.toBlob(ok, mime, 0.92));
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), mime, w, h };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  // ---------- where pictures are ----------
+  // A part is a heading, named as on the pages: 'theory', the id of an own heading, or 's0' for a report section.
+  const ownPart = (part) => (isReport(cur) ? cur.sections[part.slice(1)] : cur.extra.find((s) => s.id === part));
+  const pictureParts = () => (isReport(cur) ? cur.sections.map((_, i) => `s${i}`)
+    : Docx.orderOf(cur).filter((k) => !Docx.isRemoved(cur, k) && (Docx.PICTURE_PARTS.includes(k) || ownPart(k))));
+  const partName = (part) => { const s = ownPart(part); return s ? s.name.trim() || 'Heading without a name' : headingOf(collegePart(part)); };
+  // Its pictures, and the text that has their markers (the output has none).
+  function placeOf(part) {
+    const s = ownPart(part);
+    if (s) return { list: s.images, owner: s, key: 'text' };
+    return part === 'output' ? { list: cur.images } : { list: Docx.picturesOf(cur, part), owner: cur, key: part };
+  }
+  const partWith = (img) => pictureParts().find((part) => placeOf(part).list.includes(img));
+
+  // Puts a picture above line `line` of a part, or before picture `line` of the output.
+  function movePicture(img, part, line) {
+    const from = partWith(img), a = placeOf(from), n = a.list.indexOf(img) + 1;
+    let gone = n - 1;
+    if (a.owner) {
+      const text = a.owner[a.key] || '';
+      gone = text.split('\n').findIndex((l) => l.trim().toLowerCase() === `[image ${n}]`);
+      a.owner[a.key] = withoutMarker(text, n);
+    }
+    a.list.splice(n - 1, 1);
+    if (from === part && gone >= 0 && gone < line) line--;
+    const b = placeOf(part);
+    if (!b.owner) { b.list.splice(line, 0, img); return; }
+    b.list.push(img);
+    const lines = b.owner[b.key] ? b.owner[b.key].split('\n') : [];
+    lines.splice(line, 0, `[image ${b.list.length}]`);
+    b.owner[b.key] = lines.join('\n');
+  }
+  // The places a part has for a picture, as [line, name]. Never inside a table or code.
+  function placesIn(part, img) {
+    const { list, owner, key } = placeOf(part);
+    if (!owner) return [[0, 'At the start'], ...list.flatMap((p, i) => (p === img ? [] : [[i + 1, `After picture ${i + 1}`]]))];
+    const lines = (owner[key] || '').split('\n'), out = [[0, 'At the start']];
+    let fenced = false;
+    lines.forEach((l, i) => {
+      if (/^\s*(```|~~~)/.test(l)) fenced = !fenced;
+      if (fenced || !l.trim() || (/^\s*\|/.test(l) && /^\s*\|/.test(lines[i + 1] || ''))) return;
+      const words = l.trim().replace(/^#+\s*|\*\*/g, '');
+      out.push([i + 1, `After “${words.length > 44 ? `${words.slice(0, 42)}…` : words}”`]);
+    });
+    return out;
+  }
+
+  // ---------- the window to edit a picture ----------
+  function editPicture(img) {
+    const dialog = $('#editPic'), pic = $('img', dialog), base = img.orig || img;
+    const url = URL.createObjectURL(new Blob([base.bytes], { type: base.mime }));
+    const here = partWith(img);
+    const onPage = $$('#pages .dp img').find((i) => Preview.bytesIn(i) === img.bytes);
+    const usual = onPage ? onPage.offsetWidth / onPage.parentElement.offsetWidth : { full: 1, half: 0.485 }[img.size] || Math.min(1, img.w / 660);
+    const look = () => {
+      const auto = $('#picAuto').checked, share = +$('#picWidth').value, light = +$('#picLight').value;
+      $('#picWidth').disabled = auto;
+      $('#picWidthNow').textContent = auto ? 'Automatic' : `${share}%`;
+      $('#picLightNow').textContent = light ? `${light}%` : 'Off';
+      pic.style.width = `${share}%`;
+      pic.style.filter = $('#picInvert').checked ? 'invert(1)' : '';
+      pic.style.opacity = 1 - light / 100;
+      pic.parentElement.style.textAlign = $('#picAlign').value;
+    };
+    const places = () => {
+      const part = $('#picPart').value;
+      const list = placesIn(part, img);
+      $('#picLine').replaceChildren(...(part === here ? [new Option('Where it is now', '')] : []), ...list.map(([line, name]) => new Option(name, line)));
+      if (part !== here) $('#picLine').selectedIndex = list.length - 1;
+    };
+    pic.src = url;
+    $('#picAuto').checked = !img.width;
+    $('#picWidth').value = Math.round((img.width || usual) * 100);
+    $('#picAlign').value = img.align || 'center';
+    $('#picLight').value = img.light || 0;
+    $('#picInvert').checked = !!img.invert;
+    $('#picPart').replaceChildren(...pictureParts().map((part) => new Option(partName(part), part, false, part === here)));
+    $('#picPart').onchange = places;
+    dialog.oninput = look;
+    places();
+    look();
+    dialog.returnValue = '';
+    dialog.showModal();
+    dialog.onclose = async () => {
+      URL.revokeObjectURL(url);
+      pic.removeAttribute('src');
+      if (dialog.returnValue !== 'ok') return;
+      const align = $('#picAlign').value, light = +$('#picLight').value, invert = $('#picInvert').checked;
+      const next = { ...img, align: align === 'center' ? undefined : align, light, invert, width: $('#picAuto').checked ? undefined : +$('#picWidth').value / 100 };
+      if (next.width) next.size = undefined;
+      const line = $('#picLine').value, part = $('#picPart').value, doc = cur;
+      try {
+        const made = light !== (img.light || 0) || invert !== !!img.invert ? await applyLook(next) : next;
+        if (cur !== doc) return;
+        replacePicture(img, made);
+        if (line !== '') movePicture(made, part, +line);
+        refresh('Picture changed. Undo takes it back.');
+      } catch { status('Could not change this picture.'); }
+    };
+  }
+  function replacePicture(img, next) {
+    const { list } = placeOf(partWith(img));
+    list[list.indexOf(img)] = next;
+  }
+
+  // Asks which part of a picture to keep. Resolves to a new picture, or to nothing if it stays as it is.
+  function crop(img) {
+    const dialog = $('#crop'), pic = $('img', dialog), box = $('.frame-box', dialog);
+    const base = img.orig || img, url = URL.createObjectURL(new Blob([base.bytes], { type: base.mime }));
+    const at = { l: 0, t: 0, r: 1, b: 1 }, LEAST = 0.05; // shares of the picture
+    const draw = () => Object.assign(box.style, { left: `${at.l * 100}%`, top: `${at.t * 100}%`, width: `${(at.r - at.l) * 100}%`, height: `${(at.b - at.t) * 100}%` });
+    const move = (sides, dx, dy) => {
+      if (sides === 'ltrb') { // the whole frame
+        dx = Math.max(-at.l, Math.min(1 - at.r, dx)); dy = Math.max(-at.t, Math.min(1 - at.b, dy));
+        at.l += dx; at.r += dx; at.t += dy; at.b += dy;
+      } else {
+        if (sides.includes('l')) at.l = Math.max(0, Math.min(at.r - LEAST, at.l + dx));
+        if (sides.includes('r')) at.r = Math.min(1, Math.max(at.l + LEAST, at.r + dx));
+        if (sides.includes('t')) at.t = Math.max(0, Math.min(at.b - LEAST, at.t + dy));
+        if (sides.includes('b')) at.b = Math.min(1, Math.max(at.t + LEAST, at.b + dy));
+      }
+      draw();
+    };
+    const names = { l: 'left side', r: 'right side', t: 'top', b: 'bottom', lt: 'top left corner', rt: 'top right corner', lb: 'bottom left corner', rb: 'bottom right corner' };
+    box.replaceChildren(...Object.entries(names).map(([sides, name]) => {
+      const h = document.createElement('button');
+      h.type = 'button';
+      h.className = `handle ${[...sides].join(' ')}`;
+      h.dataset.sides = sides;
+      h.setAttribute('aria-label', `Move the ${name}. Drag, or press the arrow keys`);
+      return h;
+    }));
+    box.onkeydown = (e) => {
+      const by = { ArrowLeft: [-0.01, 0], ArrowRight: [0.01, 0], ArrowUp: [0, -0.01], ArrowDown: [0, 0.01] }[e.key];
+      if (by && e.target.dataset.sides) { e.preventDefault(); move(e.target.dataset.sides, ...by); }
+    };
+    box.onpointerdown = (e) => {
+      if (e.button) return;
+      const sides = e.target.dataset.sides || 'ltrb', size = pic.getBoundingClientRect(), start = { ...at };
+      const [x, y] = [e.clientX, e.clientY];
+      e.preventDefault();
+      box.setPointerCapture(e.pointerId);
+      box.onpointermove = (m) => { Object.assign(at, start); move(sides, (m.clientX - x) / size.width, (m.clientY - y) / size.height); };
+      box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
+    };
+    pic.src = url;
+    draw();
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise((ok) => {
+      dialog.onclose = async () => {
+        try {
+          const w = Math.round((at.r - at.l) * img.w), h = Math.round((at.b - at.t) * img.h);
+          if (dialog.returnValue !== 'ok' || (w >= img.w && h >= img.h)) { ok(); return; }
+          const { orig, ...rest } = img;
+          ok(await applyLook({ ...rest, ...await redraw(base, Math.round(at.l * img.w), Math.round(at.t * img.h), w, h) }));
+        } catch { status('Could not crop this picture.'); ok(); } finally { URL.revokeObjectURL(url); pic.removeAttribute('src'); }
+      };
+    });
   }
 
   const LARGEST = 2400; // px; more than enough for print, and phone photos are far bigger
@@ -361,7 +666,7 @@
     load.onchange = () => loadCode(load, files, s);
     $('.up', el).onclick = () => move(-1);
     $('.down', el).onclick = () => move(1);
-    $('.del', el).onclick = () => { if (!Docx.hasContent(s) || confirm(`Remove "${s.name || 'this section'}" and everything in it?`)) remove(); };
+    $('.del', el).onclick = () => remove(`Removed ${s.name || 'the section'}. Undo brings it back.`);
     renderFiles(files, s);
     renderImages(thumbs, s, 'images', text);
     return el;
@@ -373,7 +678,7 @@
     $('#sections').replaceChildren(...all.map((s, i) => {
       const el = partElement(s,
         (by) => { all.splice(i + by, 0, all.splice(i, 1)[0]); renderSections(); changed(); },
-        () => { all.splice(i, 1); renderSections(); changed(); });
+        (message) => { all.splice(i, 1); renderSections(); changed(message); });
       el.dataset.s = i;
       $('.up', el).disabled = i === 0;
       $('.down', el).disabled = i === all.length - 1;
@@ -389,7 +694,7 @@
     const end = $$('#sheet > .addrow').pop();
     for (const key of Docx.orderOf(cur)) {
       const s = cur.extra.find((x) => x.id === key);
-      const el = s ? partElement(s, (by) => step(el, by), () => { cur.extra.splice(cur.extra.indexOf(s), 1); renderParts(); changed(); }) : $(`#sheet > [data-s=${key}]`);
+      const el = s ? partElement(s, (by) => step(el, by), (message) => { cur.extra.splice(cur.extra.indexOf(s), 1); renderParts(); changed(message); }) : $(`#sheet > [data-s=${key}]`);
       if (s) el.dataset.s = key;
       end.before(el);
     }
@@ -425,12 +730,6 @@
     $$('textarea', collegePart(key)).forEach(grow);
     changed();
   }
-  function hasWork(key) {
-    if (key === 'conclusion' || key === 'faculty') return false;
-    if (key === 'code') return Docx.hasContent({ files: cur.files });
-    if (key === 'output') return cur.images.length > 0;
-    return !!(cur[key] || '').trim() || (key === 'theory' && cur.theoryImages.length > 0);
-  }
   function addRemove(el) {
     const key = el.dataset.s, b = document.createElement('button');
     b.type = 'button';
@@ -438,11 +737,9 @@
     b.textContent = 'Remove';
     b.setAttribute('aria-label', `Remove ${headingOf(el)}`);
     b.onclick = () => {
-      const name = headingOf(el);
-      if (hasWork(key) && !confirm(`Remove "${name}" from this practical?\n\nWhat is in it is kept. "Bring back ${name}", beside "Add heading", returns it.`)) return;
       cur.hidden = [...cur.hidden, key];
       renderRemoved();
-      changed();
+      changed(`Removed ${headingOf(el)}. Undo brings it back.`);
     };
     el.append(b);
   }
@@ -458,6 +755,7 @@
 
   // ---------- space between the ruled lines of the conclusion ----------
   function renderLineSpace() {
+    $('#ruled').hidden = !!(cur.conclusion || '').trim();
     const now = Docx.lineSpaceOf(cur);
     $('#lineSpace').textContent = now;
     $('#lineLess').disabled = now <= 1;
@@ -567,11 +865,18 @@
 
   // ---------- events ----------
   $$('[data-rich]').forEach(addTools);
+  for (const key of OTHER_PICTURES) { // shows the pictures that were moved here
+    const box = document.createElement('div');
+    box.className = 'thumbs';
+    box.dataset.pics = key;
+    $(`#sheet [data-k=${key}]`).after(box);
+  }
   $$('#sheet > [data-s]').forEach((el) => { addRemove(el); addGrip(el, () => headingOf(el)); });
   $$('[data-k]').forEach((el) => el.addEventListener('input', () => {
     if (el.dataset.k === 'layout') { changeLayout(el.value); show(cur); changed(); return; }
     cur[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.k === 'compact') show(cur);
+    if (el.dataset.k === 'conclusion') renderLineSpace();
     grow(el);
     changed();
   }));
@@ -599,7 +904,7 @@
     if (timer) await save();
     const p = create(cur.kind || 'practical', cur);
     all.push(p);
-    setTab('edit');
+    backToEditing();
     show(p);
     menu(false);
     $(isReport(p) ? '#reportSheet [data-k=title]' : '[data-k=expNo]').focus();
@@ -647,7 +952,7 @@
   $('#options').onclick = () => { const open = $('#sizes').classList.toggle('open'); $('#options').setAttribute('aria-expanded', open); };
 
   // ---------- paste everything at once ----------
-  const NAMES = { expNo: 'Number', title: 'Title', aim: 'Aim', objective: 'Learning Objective', tools: 'Tools', theory: 'Theory', applications: 'Applications', procedure: 'Procedure', files: 'Code', result: 'Result', lo: 'Learning Outcomes', co: 'Course Outcomes', viva: 'Viva Questions' };
+  const NAMES = { expNo: 'Number', title: 'Title', aim: 'Aim', objective: 'Learning Objective', tools: 'Tools', theory: 'Theory', applications: 'Applications', procedure: 'Procedure', files: 'Code', result: 'Result', lo: 'Learning Outcomes', co: 'Course Outcomes', conclusion: 'Conclusion', viva: 'Viva Questions' };
   const COVER = { title: 'Title', className: 'Class', group: 'Group', faculty: 'Faculty', year: 'Year', members: 'Team' };
   const count = (n) => `${n} file${n > 1 ? 's' : ''}`;
   let parsed = {};
@@ -705,46 +1010,278 @@
   });
 
   // ---------- preview ----------
-  let tab = 'edit';
+  const WIDE = matchMedia('(min-width: 1180px)'); // room for the editor and the pages next to each other
+  let tab = 'edit'; // or 'both' or 'preview'
+  let home = 'edit'; // the view with the editor that was used last
   let drawing;
+  let took = 0; // ms the last drawing needed
   let pageWidth = 816;
   async function draw() { // resolves to true once the pages on screen are up to date
     clearTimeout(drawing);
+    const start = performance.now();
     try {
       const made = await Preview.render($('#pages'), cur, TEMPLATE);
       if (!made) return false;
       pageWidth = made.width;
+      took = performance.now() - start;
       zoom();
+      if (tab === 'both') follow();
       const { picture, codeSize } = made.step;
       const smaller = [picture && 'smaller pictures', codeSize && codeSize < Docx.sizesOf(cur).codeSize && `code at ${codeSize} pt`].filter(Boolean).join(' and ');
-      $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${smaller ? `, saving space with ${smaller}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page.`;
+      $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${smaller ? `, saving space with ${smaller}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`;
       return true;
     } catch (e) {
       $('#pageCount').textContent = `Could not draw the preview: ${e.message}`;
       return false;
     }
   }
-  const zoom = () => { const w = $('#preview').clientWidth; if (w) $('#pages').style.setProperty('--zoom', Math.min(1, w / pageWidth)); };
-  addEventListener('resize', () => { zoom(); if (tab === 'edit') $$('.sheet textarea').forEach(grow); });
+  const zoom = () => { const w = $('#pages').clientWidth; if (w) $('#pages').style.setProperty('--zoom', Math.min(1, w / pageWidth)); };
+  addEventListener('resize', () => { zoom(); if (tab !== 'preview') $$('.sheet textarea').forEach(grow); });
 
   function setTab(name) {
+    if (name === 'both' && !WIDE.matches) name = 'edit';
     tab = name;
+    if (name !== 'preview') home = name;
     const report = isReport(cur);
-    $('#sheet').hidden = name !== 'edit' || report;
-    $('#reportSheet').hidden = name !== 'edit' || !report;
-    $('#preview').hidden = name !== 'preview';
-    $('#tabEdit').setAttribute('aria-selected', name === 'edit');
-    $('#tabPreview').setAttribute('aria-selected', name === 'preview');
-    if (name === 'edit') $$('.sheet textarea').forEach(grow); // text boxes cannot be measured while hidden
-    else zoom();
+    document.body.classList.toggle('both', name === 'both');
+    $('#sheet').hidden = name === 'preview' || report;
+    $('#reportSheet').hidden = name === 'preview' || !report;
+    $('#preview').hidden = name === 'edit';
+    for (const [id, view] of TABS) {
+      $(id).setAttribute('aria-selected', name === view);
+      $(id).tabIndex = name === view ? 0 : -1;
+    }
+    if (name !== 'preview') $$('.sheet textarea').forEach(grow); // text boxes cannot be measured while hidden
+    if (name !== 'edit') zoom();
   }
-  $('#tabEdit').onclick = () => setTab('edit');
-  $('#tabPreview').onclick = () => { setTab('preview'); scrollTo(0, 0); draw(); };
+  const TABS = [['#tabEdit', 'edit'], ['#tabBoth', 'both'], ['#tabPreview', 'preview']];
+  const backToEditing = () => { if (tab === 'preview') setTab(home); };
+  for (const [id, view] of TABS) {
+    $(id).onclick = () => {
+      setTab(view);
+      if (view === 'preview') scrollTo(0, 0);
+      if (view !== 'edit') draw();
+      if (WIDE.matches && view !== 'preview') try { localStorage.setItem('view', view); } catch { /* storage is blocked */ }
+    };
+  }
   $('[role=tablist]').addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    const other = $(tab === 'edit' ? '#tabPreview' : '#tabEdit');
-    other.click();
-    other.focus();
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!by) return;
+    const list = TABS.map(([id]) => $(id)).filter((b) => b.offsetParent);
+    const next = list[(list.indexOf(e.target) + by + list.length) % list.length];
+    next.click();
+    next.focus();
+  });
+  // Side by side is the usual view where there is room, unless Edit was chosen before.
+  const usualView = () => { let view; try { view = localStorage.getItem('view'); } catch { /* storage is blocked */ } return WIDE.matches && view !== 'edit' ? 'both' : 'edit'; };
+  WIDE.addEventListener('change', () => { if (cur && tab !== 'preview') { setTab(usualView()); if (tab === 'both') draw(); } });
+  new ResizeObserver(([e]) => document.documentElement.style.setProperty('--bar', `${e.target.offsetHeight}px`)).observe($('.bar'));
+
+  // ---------- the page and the box it was typed in ----------
+  // Text as printed and as typed, made alike: no marks for bold, bullets, numbers or tables.
+  const bare = (s) => s.replace(/^\s*(#{1,6}\s|[-*•]\s|\d{1,3}[.)]\s)/, '').replace(/[*`|\u200B]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  const printed = (el) => { const c = el.cloneNode(true); $$('.mark', c).forEach((m) => m.remove()); return bare(c.textContent); };
+  const alike = (a, b) => (a === b ? 2 : a.length > 2 && b.length > 2 && (a.includes(b) || b.includes(a)) ? 1 : 0);
+  const formPart = (part) => ({ title: $('.titleblock'), cover: $('.cover'), contents: $('[data-k=contents]').closest('label') }[part] ||
+    (isReport(cur) ? $(`#sections > [data-s="${part.slice(1)}"]`) : collegeOrOwn(part)));
+
+  // From the page to the editor.
+  $('#pages').addEventListener('click', (e) => {
+    const block = e.target.closest('[data-part]');
+    if (!block || String(getSelection())) return; // selecting text to copy is not a click
+    const box = formPart(block.dataset.part);
+    if (!box || dragged) { dragged = false; return; }
+    const picked = e.target.matches('img') && document.body.classList.contains('advanced') && pictureOnPage(e.target);
+    if (picked) { editPicture(picked); return; }
+    backToEditing();
+    if (e.target.matches('img')) {
+      const n = $$('#pages .dp img').filter((i) => i.closest('[data-part]').dataset.part === block.dataset.part).indexOf(e.target);
+      ($$('.thumbs figure', box)[n] || box).scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (block.dataset.line && !e.target.closest('td')) { // the page knows the line
+      const t = $(`textarea[data-k=${isReport(cur) || ownPart(block.dataset.part) ? 'none' : block.dataset.part}], .text`, box);
+      if (t && t.offsetParent) {
+        const end = t.value.split('\n').slice(0, +block.dataset.line + 1).join('\n').length;
+        t.focus({ preventScroll: true });
+        t.setSelectionRange(end, end);
+        showLine(t, +block.dataset.line);
+        return;
+      }
+    }
+    const want = printed(e.target.closest('td') || block);
+    // the same line can be there many times, as in code: count which one this is
+    const nth = $$(`#pages .dp[data-part="${block.dataset.part}"]`).filter((x) => printed(x) === want).indexOf(block);
+    const lines = $$('textarea, input:not([type=checkbox]):not([type=file])', box).filter((t) => t.offsetParent)
+      .flatMap((t) => t.value.split('\n').map((l, i) => ({ t, i, like: alike(bare(l), want) })));
+    const exact = lines.filter((l) => l.like === 2), hit = want && (exact[Math.max(0, nth)] || exact[0] || lines.find((l) => l.like));
+    const t = hit ? hit.t : $$('textarea, input:not([type=checkbox]):not([type=file])', box).find((x) => x.offsetParent);
+    if (!t) { box.scrollIntoView({ block: 'center' }); return; }
+    t.focus({ preventScroll: true });
+    const end = t.value.split('\n').slice(0, (hit ? hit.i : 0) + 1).join('\n').length;
+    if (t.matches('textarea')) t.setSelectionRange(end, end);
+    if (t.matches('textarea') && t.closest('.file, .part, [data-s]')) showLine(t, hit ? hit.i : 0); else t.scrollIntoView({ block: 'center' });
+  });
+
+  // ---------- advanced: pictures are moved and resized on the page itself, with a mouse or pen ----------
+  let dragged = false; // the click that ends a drag is not a click
+  function pictureOnPage(el) {
+    const bytes = Preview.bytesIn(el);
+    return bytes && pictureParts().flatMap((part) => placeOf(part).list).find((p) => p.bytes === bytes);
+  }
+  // The gap between two lines of the document that is nearest to a point on the screen.
+  function gapAt(x, y) {
+    const parts = pictureParts();
+    let best, least = Infinity;
+    for (const el of $$('#pages [data-part]')) {
+      if (!parts.includes(el.dataset.part)) continue;
+      const r = el.getBoundingClientRect();
+      const away = Math.max(r.top - y, y - r.bottom, 0) + Math.max(r.left - x, x - r.right, 0) * 2;
+      if (away < least) { least = away; best = { el, r }; }
+    }
+    if (!best || least > 120) return null;
+    const { el, r } = best, { part, line, end } = el.dataset;
+    if (line === undefined) { // a heading, or something without a place in the text
+      const text = placeOf(part).owner, first = $$(`#pages [data-part="${part}"]`)[0] === el;
+      return { part, line: first ? 0 : text ? (text[placeOf(part).key] || '').split('\n').length : placeOf(part).list.length, y: r.bottom, r };
+    }
+    const pics = $$('img', el);
+    if (pics.length > 1 && y > r.top && y < r.bottom) { // between pictures that share a row
+      const left = pics.filter((p) => { const b = p.getBoundingClientRect(); return b.left + b.width / 2 < x; }).length;
+      const b = pics[Math.min(left, pics.length - 1)].getBoundingClientRect();
+      return { part, line: Math.min(+line + left, +end + 1), x: left < pics.length ? b.left : b.right, r };
+    }
+    const above = y < r.top + r.height / 2;
+    return { part, line: above ? +line : +end + 1, y: above ? r.top : r.bottom, r };
+  }
+  $('#pages').addEventListener('dragstart', (e) => e.preventDefault());
+  $('#pages').addEventListener('pointerover', (e) => {
+    const el = e.target;
+    if (e.pointerType === 'touch' || !document.body.classList.contains('advanced') || !el.matches('.dp img') || !pictureOnPage(el)) return;
+    $$('#pages .sizer').forEach((s) => s.remove());
+    const grip = document.createElement('span');
+    grip.className = 'sizer';
+    grip.title = 'Drag to resize';
+    grip.style.left = `${el.offsetLeft + el.offsetWidth}px`;
+    grip.style.top = `${el.offsetTop + el.offsetHeight}px`;
+    el.parentElement.append(grip);
+    grip.onpointerdown = (down) => resizeOnPage(down, el, grip);
+  });
+  $('#pages').addEventListener('pointerout', (e) => {
+    if (e.buttons || (e.relatedTarget && e.relatedTarget.closest?.('.dp') === e.target.closest('.dp'))) return;
+    $$('#pages .sizer').forEach((s) => s.remove());
+  });
+  // Follows the pointer until it is let go. `done(moved)` runs at the end; Escape gives up.
+  function track(down, el, move, done) {
+    down.preventDefault();
+    let moved = false;
+    const go = (e) => {
+      if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 5) return;
+      if (!moved) { moved = true; clearTimeout(drawing); }
+      move(e);
+    };
+    const stop = (ok) => {
+      removeEventListener('pointermove', go);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', no);
+      removeEventListener('keydown', esc);
+      if (moved) { dragged = true; setTimeout(() => { dragged = false; }, 50); }
+      done(moved && ok);
+    };
+    const up = () => stop(true), no = () => stop(false), esc = (e) => { if (e.key === 'Escape') stop(false); };
+    addEventListener('pointermove', go);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', no);
+    addEventListener('keydown', esc);
+  }
+  function resizeOnPage(down, el, grip) {
+    down.stopPropagation();
+    const img = pictureOnPage(el), row = el.parentElement, was = el.offsetWidth, ratio = el.offsetHeight / was;
+    const scale = el.getBoundingClientRect().width / was;
+    const both = getComputedStyle(row).textAlign === 'center' && $$('img', row).length === 1 ? 2 : 1; // grows to both sides
+    let share = 0;
+    track(down, el, (e) => {
+      share = Math.min(1, Math.max(0.1, (was + both * (e.clientX - down.clientX) / scale) / row.offsetWidth));
+      el.style.width = `${share * row.offsetWidth}px`;
+      el.style.height = `${share * row.offsetWidth * ratio}px`;
+      grip.style.left = `${el.offsetLeft + el.offsetWidth}px`;
+      grip.style.top = `${el.offsetTop + el.offsetHeight}px`;
+    }, (ok) => {
+      if (!ok || !share) { if (share) draw(); return; }
+      replacePicture(img, { ...img, size: undefined, width: Math.round(share * 100) / 100 });
+      refresh('Picture resized. Undo takes it back.');
+    });
+  }
+  $('#pages').addEventListener('pointerdown', (down) => {
+    const el = down.target;
+    if (down.button || down.pointerType === 'touch' || !document.body.classList.contains('advanced') || !el.matches('.dp img')) return;
+    const img = pictureOnPage(el);
+    if (!img) return;
+    const r = el.getBoundingClientRect(), ghost = el.cloneNode(), mark = document.createElement('div');
+    ghost.className = 'ghost';
+    ghost.style.cssText = `width:${r.width}px;height:${r.height}px`;
+    mark.className = 'dropmark';
+    let gap, align;
+    track(down, el, (e) => {
+      if (!ghost.isConnected) { document.body.append(ghost, mark); document.body.classList.add('placing'); }
+      ghost.style.transform = `translate(${r.left + e.clientX - down.clientX}px, ${r.top + e.clientY - down.clientY}px)`;
+      const pane = $('#preview').getBoundingClientRect();
+      if (tab === 'both') { if (e.clientY < pane.top + 40) $('#preview').scrollBy(0, -24); else if (e.clientY > innerHeight - 40) $('#preview').scrollBy(0, 24); }
+      else if (e.clientY < $('.bar').offsetHeight + 40) scrollBy(0, -24); else if (e.clientY > innerHeight - 40) scrollBy(0, 24);
+      gap = gapAt(e.clientX, e.clientY);
+      mark.hidden = !gap;
+      if (!gap) return;
+      const page = el.closest('.page') || $('#pages .page'), p = page.getBoundingClientRect(), middle = (r.left + r.width / 2 + e.clientX - down.clientX - p.left) / p.width;
+      align = r.width > p.width * 0.7 || (middle > 0.36 && middle < 0.64) ? undefined : middle < 0.5 ? 'left' : 'right';
+      if (gap.x !== undefined) Object.assign(mark.style, { left: `${gap.x - 2}px`, top: `${gap.r.top}px`, width: '4px', height: `${gap.r.height}px` });
+      else {
+        const w = p.width * 0.8, left = p.left + p.width * 0.1;
+        Object.assign(mark.style, { left: `${align === 'right' ? left + w * 0.6 : align === 'left' ? left : left + (r.width > p.width * 0.7 ? 0 : w * 0.3)}px`, top: `${gap.y - 2}px`, width: `${w * (r.width > p.width * 0.7 ? 1 : 0.4)}px`, height: '4px' });
+      }
+    }, (ok) => {
+      ghost.remove(); mark.remove();
+      document.body.classList.remove('placing');
+      if (!ok || !gap) return;
+      const next = gap.x === undefined ? { ...img, align } : img;
+      replacePicture(img, next);
+      movePicture(next, gap.part, gap.line);
+      refresh(`Moved to ${partName(gap.part)}. Undo takes it back.`);
+    });
+  });
+
+  // From the editor to the page: keeps the line being typed in sight.
+  function follow() {
+    const t = document.activeElement, box = t && t.closest('.titleblock, .cover, #sheet > [data-s], #sections > [data-s], #members');
+    if (!box || tab !== 'both') return;
+    const part = box.matches('.titleblock') ? 'title' : box.matches('.cover, #members') ? 'cover' : isReport(cur) ? `s${box.dataset.s}` : box.dataset.s;
+    const blocks = $$(`#pages [data-part="${part}"]`);
+    if (!blocks.length) return;
+    let el = blocks[0];
+    if (t.matches('textarea')) {
+      const above = t.value.slice(0, t.selectionStart).split('\n').map(bare), now = bare(t.value.split('\n')[above.length - 1]);
+      if (now) {
+        const same2 = blocks.filter((b) => printed(b) === now);
+        el = same2[above.slice(0, -1).filter((l) => l === now).length] || blocks.find((b) => alike(printed(b), now)) || el;
+      }
+    }
+    const pane = $('#preview').getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (r.top < pane.top + 10 || r.bottom > Math.min(pane.bottom, innerHeight) - 10) $('#preview').scrollBy(0, r.top - pane.top - pane.height / 3);
+  }
+  let following;
+  for (const type of ['focusin', 'keyup', 'click']) {
+    $$('.sheet').forEach((s) => s.addEventListener(type, () => { clearTimeout(following); following = setTimeout(follow, 80); }));
+  }
+
+  $('#undo').onclick = () => travel(true);
+  $('#redo').onclick = () => travel(false);
+  for (const id of ['#undo', '#redo']) $(id).onpointerdown = (e) => e.preventDefault(); // keeps the cursor where it is
+  for (const type of ['pointerdown', 'focusout', 'paste', 'drop']) document.addEventListener(type, () => finishTyping(), true);
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || $('dialog[open]')) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    e.preventDefault();
+    travel(key === 'z' && !e.shiftKey);
   });
   $('#resetSizes').onclick = () => {
     const sizes = Docx.defaultSizes(cur);
@@ -760,7 +1297,7 @@
     const report = isReport(cur);
     const missing = !report && !trim('expNo') ? 'expNo' : !trim('title') ? 'title' : null;
     if (!missing) return true;
-    setTab('edit');
+    backToEditing();
     status(report ? 'Add the project title first.' : 'Add the experiment number and title first.');
     $(`${report ? '#reportSheet' : '#sheet'} [data-k=${missing}]`).focus();
     return false;
@@ -797,7 +1334,7 @@
   };
 
   $('#pdf').onclick = exporter('PDF', async () => {
-    setTab('preview');
+    if (tab === 'edit') setTab('preview');
     if (!await draw()) throw new Error('the preview was still changing, try again');
     give(await Pdf.build($$('#pages .page'), exportName()), `${exportName()}.pdf`);
   });
@@ -814,6 +1351,7 @@
     if (!all.length) all.push(createPractical());
     all.sort((a, b) => b.updated - a.updated);
     document.body.inert = false;
+    tab = usualView();
     show(all[0]);
     window.appStarted = true; // see the script at the top of index.html
     try { sessionStorage.removeItem('again'); } catch { /* storage is blocked */ }

@@ -20,7 +20,7 @@
     ['faculty', /^for faculty use$/i],
   ];
   // Only these may carry their text on the heading line ("Aim: To develop ...").
-  const SAME_LINE = new Set(['aim', 'title', 'objective', 'tools', 'lo', 'co']);
+  const SAME_LINE = new Set(['aim', 'title', 'objective', 'tools', 'lo', 'co', 'conclusion']);
   const INTRO = /(ability to|able to)\s*:?\s*\**$/i;
   const FENCE = /^\s*(```|~~~)/;
 
@@ -127,6 +127,8 @@
       const t = (body[k] || []).join('\n').trim();
       if (t) out[k] = t;
     }
+    const conclusion = (body.conclusion || []).filter((l) => !/^[\s_.\-–—]*$/.test(l)).join('\n').trim(); // not the blank lines of a sheet
+    if (conclusion) out.conclusion = conclusion;
     const files = parseFiles(body.code || []);
     if (files.length) out.files = files; else delete out.codeLabel;
     const filled = extra.map((e) => ({ ...e, text: body[e.key].join('\n').replace(/\n(\s*\n)+/g, '\n\n').trim() })).filter((e) => e.text);

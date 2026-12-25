@@ -9,9 +9,18 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 - **Laptop:** double-click `index.html`, or open the website.
 - **Phone:** open the website. To keep it like an app, choose *Add to Home screen* in the browser menu. After the first visit it also opens without internet.
 
+## Editing
+
+- **Side by side** shows the finished pages next to the editor while you type, on screens at least 1180 px wide. Click anything on a page to edit it.
+- **Undo** and **Redo** (Ctrl + Z, Ctrl + Y) cover everything: typing, pictures, headings, sizes and **Paste all**. They last until the page is closed.
+- Each picture can have a **caption**, numbered "Fig. 1:" and so on in the order of the document, and can be **cropped**.
+- **Conclusion** can be typed. Leave it empty to print ruled lines for writing by hand.
+
 ## Advanced mode: headings and line spacing
 
 Tick **Advanced mode** beside **Fewer pages** (on a phone, under **Layout**) to see the controls below. Unticking it only hides them; the document stays as you made it.
+
+**Edit** under a picture, or a click on it in the preview, opens a window to set its size, its side of the page and its place under any heading, to make it lighter so that it needs less ink, and to invert its colours for screenshots of dark terminals. With a mouse, pictures can also be dragged to another place on the pages, and resized by the dot at their corner. Pictures go between lines of text; text does not flow around them.
 
 **Add heading** gives a practical a heading of your own, with text, tables, pictures and code. Drag the dots beside any heading to move it; the page folds down to its headings while you drag. The arrow keys work on the dots too. **Remove** takes any heading out. A college heading keeps what was in it, and **Bring back** beside **Add heading** returns it. A new practical starts with the same headings in the same order. Reports work the same way.
 
