@@ -9,6 +9,10 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 - **Laptop:** double-click `index.html`, or open the website.
 - **Phone:** open the website. To keep it like an app, choose *Add to Home screen* in the browser menu. After the first visit it also opens without internet.
 
+## Fewer pages
+
+The **Fewer pages** box is ticked by default (on a phone, tap *Layout* to find it). It closes the gaps between sections, puts pictures side by side, and lets report sections follow each other. Pictures, code (down to 8 pt) and the marks table are made smaller only when that saves a page. Untick it for the roomier college look. A picture you set to full or half width keeps that size.
+
 ## Put it on GitHub Pages
 
 1. Create a new **public** repository on GitHub.

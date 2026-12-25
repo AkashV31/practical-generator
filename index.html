@@ -29,14 +29,15 @@
       <button role="tab" id="tabEdit" aria-selected="true">Edit</button>
       <button role="tab" id="tabPreview" aria-controls="preview" aria-selected="false">Preview</button>
     </div>
-    <button id="options" class="btn phone" aria-controls="sizes" aria-expanded="false">Text size</button>
+    <button id="options" class="btn phone" aria-controls="sizes" aria-expanded="false">Layout</button>
     <div class="actions">
       <span id="status" role="status"></span>
       <button id="openPaste" class="btn">Paste all</button>
       <button id="pdf" class="btn primary">Save as PDF</button>
       <button id="download" class="btn primary">Download Word</button>
     </div>
-    <div class="sizes" id="sizes" role="group" aria-label="Text sizes in points">
+    <div class="sizes" id="sizes" role="group" aria-label="Pages and text sizes">
+      <label class="fewer"><input type="checkbox" data-k="compact"> Fewer pages</label>
       <b>Text sizes (pt)</b>
       <label>Title <input data-k="titleSize" type="number" inputmode="decimal" min="6" max="40" step="0.5"></label>
       <label>Headings <input data-k="headSize" type="number" inputmode="decimal" min="6" max="40" step="0.5"></label>
@@ -118,7 +119,7 @@
       <p class="note">Empty sections are left out. Page numbers in the contents table are filled in for you.</p>
       <label class="check"><input type="checkbox" data-k="contents"> Contents page</label>
       <label class="check"><input type="checkbox" data-k="numbered"> Number the headings, as in 1. ABSTRACT and 2.1 Background</label>
-      <label class="check"><input type="checkbox" data-k="newPages"> Start each section on a new page</label>
+      <label class="check" id="newPages"><input type="checkbox" data-k="newPages"> Start each section on a new page</label>
       <div id="sections"></div>
       <button id="addSection" class="btn small">Add section</button>
     </section>

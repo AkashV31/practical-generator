@@ -37,6 +37,11 @@
 
   const fileName = (l) => plain(l).replace(/^\d+[.)]\s*/, '').replace(/`/g, '').replace(/:$/, '').trim();
 
+  // A line that is nothing but a file name or path: "src/main/java/App.java", "pom.xml".
+  // One-letter endings can also be code ("self.c"), so those need an empty line above.
+  const BARE_FILE = /^(?:[\w@.()[\]-]+[/\\])*[\w.-]*\.(?:html?|css|scss|jsx?|mjs|tsx?|json|java|jsp|py|ipynb|rb|erb|ru|php|cpp|hpp|cs|go|rs|kt|swift|dart|sql|sh|bat|ps1|xml|ya?ml|properties|toml|ini|env|txt|md|gradle|vue|svelte|([chrm]))$/i;
+  const isBareFile = (l, above) => { const m = plain(l) && l === l.trimStart() && plain(l).replace(/:$/, '').match(BARE_FILE); return !!m && (!m[1] || !(above || '').trim()); };
+
   function parseFiles(lines) {
     const files = [];
     if (lines.some((l) => FENCE.test(l))) {
@@ -50,9 +55,9 @@
       if (code) files.push({ name, code: code.join('\n') });
     } else {
       let cur = null;
-      for (const l of lines) {
+      for (const [i, l] of lines.entries()) {
         // "1. index.html", "**2. app/models/student.rb**", "4. Rakefile"
-        if (/^\s*(#+\s*)?(\*\*)?\s*\d+[.)]\s+(\S+\.\w{1,8}|[A-Z]\w*file)\s*:?\s*(\*\*)?\s*:?\s*$/.test(l)) files.push(cur = { name: fileName(l), code: '' });
+        if (/^\s*(#+\s*)?(\*\*)?\s*\d+[.)]\s+(\S+\.\w{1,8}|[A-Z]\w*file)\s*:?\s*(\*\*)?\s*:?\s*$/.test(l) || isBareFile(l, lines[i - 1])) files.push(cur = { name: fileName(l), code: '' });
         else {
           if (!cur) { if (!l.trim()) continue; files.push(cur = { name: '', code: '' }); }
           cur.code += (cur.code ? '\n' : '') + l;

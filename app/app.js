@@ -27,7 +27,7 @@
   // ---------- new practicals and reports ----------
   // They start with the subject, team and text sizes of the one that was open.
   const createPractical = (from = {}) => ({
-    id: newId(), kind: 'practical', updated: Date.now(), subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
+    id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
     files: [{ name: '', code: '' }], images: [], theoryImages: [], stripBlank: true, clearWhite: false, lines: 4,
   });
 
@@ -49,7 +49,7 @@
     return { layout, reportType, numbered, newPages, sections: sections.map(section), ...Docx.defaultSizes({ kind: 'report', layout }) };
   };
   function createReport(from = {}) {
-    const r = { id: newId(), kind: 'report', updated: Date.now(), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
+    const r = { id: newId(), kind: 'report', updated: Date.now(), compact: Docx.isCompact(from), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
     for (const k of ['className', 'group', 'faculty', 'year']) r[k] = from[k] || '';
     r.members = (from.members || [{ roll: '', name: '' }]).map((m) => ({ ...m }));
     return r;
@@ -139,7 +139,7 @@
 
   function show(p) {
     cur = p;
-    Object.assign(p, Docx.sizesOf(p)); // fills in practicals saved before sizes could be changed
+    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p) }); // fills in what older drafts do not have
     const report = isReport(p);
     $('#kindPractical').setAttribute('aria-pressed', !report);
     $('#kindReport').setAttribute('aria-pressed', report);
@@ -151,6 +151,7 @@
       if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
       grow(el);
     });
+    $('#newPages').hidden = p.compact;
     if (report) {
       $('#taglineLabel').textContent = LAYOUTS[p.layout].tagline;
       $('[data-k=tagline]').placeholder = LAYOUTS[p.layout].hint;
@@ -218,8 +219,10 @@
       $('img', el).src = url;
       $('img', el).alt = `Picture ${i + 1}`;
       $('span', el).textContent = text ? `[image ${i + 1}]` : `${i + 1}`;
-      $('.size', el).textContent = size === 'full' ? 'Make half width' : 'Make full width';
-      $('.size', el).onclick = () => { img.size = size === 'full' ? 'half' : 'full'; again(); };
+      // With "Fewer pages" a picture is sized for you until you pick: automatic, full, half, automatic.
+      const next = !Docx.isCompact(owner.kind ? owner : cur) ? (size === 'full' ? 'half' : 'full') : { full: 'half', half: undefined }[img.size || ''] ?? (img.size ? undefined : 'full');
+      $('.size', el).textContent = next ? `Make ${next} width` : 'Size automatically';
+      $('.size', el).onclick = () => { img.size = next; again(); };
       $('.up', el).hidden = !!text || i === 0; // marked pictures are ordered by their markers
       $('.up', el).onclick = () => { list.splice(i - 1, 0, list.splice(i, 1)[0]); again(); };
       $('.del', el).onclick = () => {
@@ -369,6 +372,7 @@
   $$('[data-k]').forEach((el) => el.addEventListener('input', () => {
     if (el.dataset.k === 'layout') { changeLayout(el.value); show(cur); changed(); return; }
     cur[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
+    if (el.dataset.k === 'compact') show(cur);
     grow(el);
     changed();
   }));
@@ -483,7 +487,9 @@
       if (!made) return false;
       pageWidth = made.width;
       zoom();
-      $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page.`;
+      const { picture, codeSize } = made.step;
+      const smaller = [picture && 'smaller pictures', codeSize && codeSize < Docx.sizesOf(cur).codeSize && `code at ${codeSize} pt`].filter(Boolean).join(' and ');
+      $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${smaller ? `, saving space with ${smaller}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page.`;
       return true;
     } catch (e) {
       $('#pageCount').textContent = `Could not draw the preview: ${e.message}`;
@@ -568,8 +574,8 @@
     give(await Pdf.build($$('#pages .page'), exportName()), `${exportName()}.pdf`);
   });
   $('#download').onclick = exporter('Word file', async () => {
-    const pages = isReport(cur) ? await Preview.pageNumbers(cur, TEMPLATE) : {};
-    give(new Blob([Docx.buildDocx(cur, TEMPLATE, pages)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${exportName()}.docx`);
+    const { refs, step } = await Preview.plan(cur, TEMPLATE);
+    give(new Blob([Docx.buildDocx(cur, TEMPLATE, refs, step)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${exportName()}.docx`);
   });
 
   // ---------- start ----------

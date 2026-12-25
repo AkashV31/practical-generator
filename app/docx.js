@@ -18,6 +18,9 @@
     pbl: { titleSize: 16, headSize: 16, subSize: 13, textSize: 12, codeSize: 10 },
   };
   const MAX_HEIGHT = { full: 4600000, half: 3600000 };
+  // "Fewer pages": sizes for pictures whose size was not picked, as [share of the text width, greatest height].
+  const PICTURE_STEPS = [[1, 4600000], [0.85, 4000000], [0.7, 3400000], [0.6, 2900000], [0.485, 2500000]];
+  const CODE_STEPS = [10, 9, 8]; // the same for code, unless its size was changed by hand
 
   // ---------- small XML helpers ----------
 
@@ -79,6 +82,20 @@
   // Until a size is picked, a lone screenshot is full width and several go two per row.
   const effectiveSize = (img, list) => img.size || (list.length === 1 ? 'full' : 'half');
 
+  const isCompact = (d) => d.compact !== false;
+
+  // What may be tightened to save a page, each from the college look to the smallest. The preview picks the values.
+  function fitChoices(d) {
+    if (!isCompact(d)) return {};
+    const practical = kindOf(d) === 'practical';
+    const parts = practical ? [d] : d.sections || [];
+    const out = {};
+    if (parts.some((p) => [...(p.images || []), ...(p.theoryImages || [])].some((i) => !i.size))) out.picture = PICTURE_STEPS.map((_, i) => i);
+    if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
+    if (practical) out.marks = [1, 0.55]; // row height of the faculty marks table
+    return out;
+  }
+
   function fit(img, size, textWidth) {
     const maxW = Math.floor(textWidth * EMU_PER_TWIP * (size === 'full' ? 1 : 0.485));
     const scale = Math.min(maxW / img.w, MAX_HEIGHT[size] / img.h);
@@ -115,8 +132,10 @@
   // ---------- document ----------
 
   // `pageOf` (bookmark -> page number) fills in a report's contents page; the preview works it out.
-  function buildDocument(d, tpl, pageOf = {}) {
+  // `step` holds one value for each of fitChoices(d).
+  function buildDocument(d, tpl, pageOf = {}, step = {}) {
     const report = kindOf(d) === 'report';
+    const compact = isCompact(d);
     const geo = PAGES[kindOf(d)];
     const textWidth = geo.w - geo.left - geo.right;
     const blocks = [];
@@ -125,7 +144,8 @@
     let sections = 0;
     let before = 0;
     const tableFill = !report ? 'D9EAF7' : d.layout === 'pbl' ? 'F0F0F0' : 'D9E2F3';
-    const { titleSize, headSize, subSize = headSize, textSize, codeSize } = sizesOf(d);
+    const { titleSize, headSize, subSize = headSize, textSize, codeSize: fullCode } = sizesOf(d);
+    const codeSize = step.codeSize || fullCode;
     const head = { b: true, sz: headSize * 2 };
 
     const add = (runs, o) => {
@@ -137,10 +157,10 @@
       return p;
     };
     // One empty line before whatever comes next. Unlike a blank paragraph, Word drops it at the top of a page.
-    const gap = () => { before = 23 * textSize; };
+    const gap = () => { before = compact ? 100 : 23 * textSize; };
     const blank = (o) => add('', o);
     const heading = (label, extra = '', o = {}) => add(run(label, { ...head, u: true }) + extra, { keepNext: true, ...o });
-    const itemGap = report ? { after: 60 } : {};
+    const itemGap = report && !compact ? { after: 60 } : {};
     const bullet = (t, level = 0) => add(inline(t), { num: 1, level, ...itemGap });
     const newList = (start = 1) => lists.push(start) + 1;
 
@@ -151,7 +171,30 @@
       sections++;
     }
 
+    // As many pictures per row as fit. A picked size is kept; the others follow the current step.
+    function packImages(list) {
+      const space = 12700 * textSize / 4 + 6350, width = textWidth * EMU_PER_TWIP;
+      const [share, tallest] = PICTURE_STEPS[step.picture || 0];
+      let row = '', used = 0;
+      const flush = () => { if (row) add(row, { jc: 'center', after: 60, alignTop: true }); row = ''; used = 0; };
+      for (const img of list) {
+        images.push(img);
+        let size;
+        if (img.size) size = fit(img, img.size, textWidth);
+        else {
+          const several = list.length > 1;
+          const k = Math.min(width * (several ? Math.min(share, 0.485) : share) / img.w, (several ? Math.min(tallest, MAX_HEIGHT.half) : tallest) / img.h, 9525); // 9525: actual size, never blown up
+          size = { cx: Math.round(img.w * k), cy: Math.round(img.h * k) };
+        }
+        if (row && used + space + size.cx > width) flush();
+        row += (row ? run(' ') : '') + pictureRun(images.length, size, d.clearWhite);
+        used += (used ? space : 0) + size.cx;
+      }
+      flush();
+    }
+
     function placeImages(list) {
+      if (compact) { packImages(list); return; }
       const pics = list.map((img) => {
         images.push(img);
         const size = effectiveSize(img, list);
@@ -194,6 +237,15 @@
         const line = lines[i];
         const pic = line.trim().match(/^\[image (\d+)\]$/i);
         if (pic) {
+          if (compact) { // markers on consecutive lines share rows
+            const group = [];
+            for (let m = pic; m; m = (lines[i + 1] || '').trim().match(/^\[image (\d+)\]$/i), m && i++) {
+              const one = pics[m[1] - 1];
+              if (one && !used.has(one)) { used.add(one); group.push(one); }
+            }
+            placeImages(group);
+            continue;
+          }
           const img = pics[pic[1] - 1];
           if (img && !used.has(img)) { used.add(img); placeImages([{ ...img, size: img.size || 'full' }]); }
           continue;
@@ -221,7 +273,7 @@
           if (!report) add(run(name, head), { keepNext: true });
           else {
             const top = blocks[blocks.length - 1].outline === 0; // straight after the section heading
-            add(run(number ? `${number()} ${name.replace(/^\d+(\.\d+)*[.)]?\s+/, '')}` : name, { b: true, sz: subSize * 2 }), { keepNext: true, before: top ? 0 : 200, after: 60, outline: 1 });
+            add(run(number ? `${number()} ${name.replace(/^\d+(\.\d+)*[.)]?\s+/, '')}` : name, { b: true, sz: subSize * 2 }), { keepNext: true, before: top ? 0 : compact ? 80 : 200, after: compact ? 20 : 60, outline: 1 });
           }
           broken = true;
         }
@@ -230,7 +282,7 @@
           if (!list || (n[2] === '1' && broken)) list = newList(+n[2]);
           broken = false;
           add(inline(n[3]), { num: list, ...itemGap });
-        } else { add(inline(line.trim()), report ? { after: 120 } : {}); broken = true; }
+        } else { add(inline(line.trim()), report ? { after: compact ? 40 : 120 } : {}); broken = true; }
       }
       const rest = pics.filter((p) => !used.has(p));
       if (rest.length) placeImages(rest);
@@ -328,16 +380,17 @@
         line(pbl ? 'Table of Contents' : 'INDEX', heading1, { jc: 'left', after: 160, newPage: true });
         const pageRef = (ref) => `<w:fldSimple w:instr=" PAGEREF ${ref} \\h ">${run(pageOf[ref] || '')}</w:fldSimple>`;
         grid([['Sr. No.', 'Content', 'Pg. No.'].map((t) => run(t, { b: true })), ...list.map((s, i) => [run(`${i + 1}`), run(s.name), pageRef(s.ref)])],
-          { widths: [1700, textWidth - 3400, 1700], jc: 'center', fill: tableFill, height: Math.min(1000, Math.floor(12000 / (list.length + 1))) });
+          { widths: [1700, textWidth - 3400, 1700], jc: 'center', fill: tableFill, height: compact ? 0 : Math.min(1000, Math.floor(12000 / (list.length + 1))) });
       }
 
       // --- sections ---
       list.forEach((s, i) => {
         const label = d.numbered ? `${i + 1}. ${s.name.replace(/^\d+[.)]\s*/, '').toUpperCase()}` : s.name;
-        const newPage = i === 0 || !!d.newPages;
+        // In compact reports only the cover keeps a page to itself.
+        const newPage = compact ? i === 0 && d.contents === false : i === 0 || !!d.newPages;
         if (newPage) before = 0;
         add(`<w:bookmarkStart w:id="${i + 1}" w:name="${s.ref}"/>${run(label, heading1)}<w:bookmarkEnd w:id="${i + 1}"/>`,
-          { jc: 'left', keepNext: true, newPage, before: newPage ? 0 : 320, after: 120, outline: 0 });
+          { jc: 'left', keepNext: true, newPage, before: newPage ? 0 : compact ? 160 : 320, after: compact ? 40 : 120, outline: 0 });
         let sub = 0;
         rich(s.text, s.images || [], d.numbered ? () => `${i + 1}.${++sub}` : undefined);
         codeFiles(s.files, (f) => { if ((f.name || '').trim()) add(run(f.name.trim(), { b: true }), { jc: 'left', keepNext: true, after: 40 }); });
@@ -354,7 +407,7 @@
       blank({ jc: 'center', markSize: 16 });
       if (filled(d.expType)) {
         add(run(`Experiment ${no} – ${d.expType.trim()}`, title), centred);
-        blank(centred);
+        if (compact) before = 60; else blank(centred);
         add(run(`Title: ${(d.title || '').trim()}`, title), centred);
       } else add(run(`Experiment ${no} – ${(d.title || '').trim()}`, title), centred);
       gap();
@@ -404,15 +457,15 @@
 
       if (filled(d.viva)) {
         heading('Viva Questions:');
-        linesOf(d.viva).forEach((l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: 276 }));
+        linesOf(d.viva).forEach((l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
         gap();
       }
 
       heading('For Faculty Use:', '', { jc: '' });
-      blank({ jc: '', markSize: 16, keepNext: true });
+      blank({ jc: '', markSize: compact ? 8 : 16, keepNext: true });
       // keepNext in the first row stops the table splitting across two pages
-      blocks.push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc'));
-      blank();
+      blocks.push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc').replace(/(<w:trHeight [^>]*w:val=")(\d+)/g, (_, a, h) => a + Math.round(h * (step.marks || 1))));
+      blank(compact ? { markSize: 2 } : {}); // Word needs a paragraph after a table; it must not start a page of its own
     }
   }
 
@@ -495,8 +548,8 @@
 
   // ---------- package ----------
 
-  function buildDocx(d, tpl, pageOf) {
-    const { xml, images, lists } = buildDocument(d, tpl, pageOf);
+  function buildDocx(d, tpl, pageOf, step) {
+    const { xml, images, lists } = buildDocument(d, tpl, pageOf, step);
     const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     const WML = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
     const decl = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -527,6 +580,6 @@
     return zip(entries);
   }
 
-  const api = { buildDocx, buildDocument, headerXml, effectiveSize, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);

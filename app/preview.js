@@ -349,13 +349,13 @@
 
     newPage(sections[0]);
     for (const sec of sections) (sec.cols > 1 ? columns : flow)(sec);
-    return { pages, refs };
+    return { pages, refs, spare: HEIGHT - y };
   }
 
   // Lays the document out. Returns the page elements and the page each report section starts on.
-  async function build(d, tpl) {
+  async function build(d, tpl, step) {
     await loadFonts();
-    const { xml, images, lists } = Docx.buildDocument(d, tpl);
+    const { xml, images, lists } = Docx.buildDocument(d, tpl, {}, step);
     const pictures = await templateArt(d, tpl);
     const urls = await Promise.all(images.map((img) => (img.part ? washed[img.part] : pictureUrl(img, d.clearWhite))));
     const body = new DOMParser().parseFromString(xml, 'application/xml').documentElement.firstElementChild;
@@ -383,18 +383,40 @@
     const host = make('div', 'measure page');
     document.body.append(host);
     try {
-      const { pages, refs } = layout(sections, pictures, host, geo, Docx.kindOf(d) === 'report' ? Docx.FOOTER : '');
+      const { pages, refs, spare } = layout(sections, pictures, host, geo, Docx.kindOf(d) === 'report' ? Docx.FOOTER : '');
       for (const p of pages) p.querySelectorAll('[data-ref]').forEach((e) => { e.textContent = refs[e.dataset.ref] || ''; });
-      return { pages, refs, geo };
+      return { pages, refs, geo, step, size: pages.length + (spare < SPARE ? 0.5 : 0) };
     } finally { host.remove(); }
   }
 
-  // Draws the pages into `target`. Resolves with { count, width in CSS px }, or null if a newer drawing has started.
+  // Finds the fewest pages, then loosens each choice as far as it goes without adding one.
+  // Gives up with null once `stale()` is true.
+  const SPARE = 16; // pt left on the last page, because Word's lines can fall a little lower
+  async function best(d, tpl, stale = () => false) {
+    const choices = Object.entries(Docx.fitChoices(d));
+    const all = (at) => Object.fromEntries(choices.map(([k, v]) => [k, v.at(at)]));
+    const gentle = await build(d, tpl, all(0));
+    if (!choices.length || stale()) return gentle;
+    let got = await build(d, tpl, all(-1));
+    const { size } = got;
+    if (gentle.size <= size) return gentle;
+    for (const [k, values] of choices) {
+      for (const v of values.slice(0, -1)) {
+        if (stale()) return null;
+        const b = await build(d, tpl, { ...got.step, [k]: v });
+        if (b.size <= size) { got = b; break; }
+      }
+    }
+    return got;
+  }
+
+  // Draws the pages into `target`. Resolves with { count, width in CSS px, step }, or null if a newer drawing has started.
   let turn = 0;
   async function render(target, d, tpl) {
     const mine = ++turn;
-    const { pages, geo } = await build(d, tpl);
-    if (mine !== turn) return null;
+    const made = await best(d, tpl, () => mine !== turn);
+    if (!made || mine !== turn) return null;
+    const { pages, geo, step } = made;
     target.style.setProperty('--w', pt(geo.w));
     target.style.setProperty('--h', pt(geo.h));
     target.replaceChildren(...pages.map((p, i) => {
@@ -405,10 +427,11 @@
       return frame;
     }));
     await Promise.all([...target.querySelectorAll('img')].map((i) => i.decode().catch(() => {})));
-    return { count: pages.length, width: geo.w / PX };
+    return { count: pages.length, width: geo.w / PX, step };
   }
 
-  const pageNumbers = async (d, tpl) => (await build(d, tpl)).refs;
+  // What the Word file needs to match the preview: page numbers for the contents page and the chosen step.
+  const plan = async (d, tpl) => { const { refs, step } = await best(d, tpl); return { refs, step }; };
 
-  root.Preview = { render, pageNumbers, bytesOf, jpegOf: (img) => jpegs.get(img) };
+  root.Preview = { render, plan, bytesOf, jpegOf: (img) => jpegs.get(img) };
 })(this);
