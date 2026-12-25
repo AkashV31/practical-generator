@@ -3,6 +3,8 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
+  document.body.inert = true; // no taps or typing until the saved work is open
+
   // ---------- storage: every practical or report is one IndexedDB record ----------
   let db;
   const openDb = () => new Promise((ok, no) => {
@@ -735,7 +737,10 @@
     try { db = await openDb(); all = await store('readonly', (s) => s.getAll()); } catch { problem = 'This browser is blocking storage, so your work will not be kept after you close the page.'; }
     if (!all.length) all.push(createPractical());
     all.sort((a, b) => b.updated - a.updated);
+    document.body.inert = false;
     show(all[0]);
+    window.appStarted = true; // see the script at the top of index.html
+    try { sessionStorage.removeItem('again'); } catch { /* storage is blocked */ }
     if (problem) status(problem);
     if (isSecureContext && location.protocol.startsWith('http')) { // on the website: works offline and can be added to the home screen
       const link = document.createElement('link');

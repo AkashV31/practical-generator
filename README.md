@@ -28,7 +28,7 @@ The **Fewer pages** box is ticked by default (on a phone, tap *Layout* to find i
 3. In the repository open **Settings → Pages**. Under *Branch* choose `main` and `/ (root)`, then **Save**.
 4. After a minute or two the address appears on the same page: `https://<your-username>.github.io/<repository>/`
 
-To update the website later, upload the changed files again. The new version appears the next time the page is opened.
+To update the website later, run `python tools/set_versions.py`, then upload the changed files and `index.html` again. The new version appears the next time the page is opened.
 
 ## Writing in the text boxes
 

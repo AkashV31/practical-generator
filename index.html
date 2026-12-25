@@ -8,8 +8,34 @@
 <meta name="description" content="Make practicals and project reports in the TCET format.">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="app/style.css">
-<link rel="stylesheet" href="app/preview.css">
+<script>
+// If the app cannot start, for example because old and new files got mixed, get every file again, once.
+(function () {
+  var failed = false;
+  function note(e) { if (!window.appStarted && (e.message || e.reason || /^(SCRIPT|LINK)$/.test(e.target.tagName))) failed = true; }
+  addEventListener('error', note, true);
+  addEventListener('unhandledrejection', note);
+  addEventListener('load', function () {
+    setTimeout(function () {
+      if (!failed || window.appStarted) return;
+      var tried = true;
+      try { tried = sessionStorage.getItem('again'); sessionStorage.setItem('again', '1'); } catch (e) { /* no storage: do not risk a loop */ }
+      if (tried || !/^http/.test(location.protocol)) {
+        var p = document.createElement('p');
+        p.textContent = 'The app could not start. Check your internet connection and reload the page. Your saved work is safe.';
+        p.style.cssText = 'position:fixed;z-index:9;top:0;left:0;right:0;margin:0;padding:14px;background:#a3202c;color:#fff;font:600 15px/1.4 system-ui,sans-serif';
+        document.body.appendChild(p);
+        return;
+      }
+      var files = [location.href.split('#')[0]];
+      document.querySelectorAll('script[src],link[rel=stylesheet]').forEach(function (el) { files.push(el.src || el.href); });
+      Promise.all(files.map(function (f) { return fetch(f, { cache: 'reload' }); })).catch(function () {}).then(function () { location.reload(); });
+    }, 300);
+  });
+})();
+</script>
+<link rel="stylesheet" href="app/style.css?v=c924beaa">
+<link rel="stylesheet" href="app/preview.css?v=806b2569">
 </head>
 <body>
 <aside class="side" id="side">
@@ -139,12 +165,12 @@
   </form>
 </dialog>
 
-<script src="app/template.js"></script>
-<script src="app/fonts.js"></script>
-<script src="app/docx.js"></script>
-<script src="app/preview.js"></script>
-<script src="app/pdf.js"></script>
-<script src="app/parse.js"></script>
-<script src="app/app.js"></script>
+<script src="app/template.js?v=0f3e8a2a"></script>
+<script src="app/fonts.js?v=9303c55b"></script>
+<script src="app/docx.js?v=4d8558b6"></script>
+<script src="app/preview.js?v=20fe69cc"></script>
+<script src="app/pdf.js?v=e41e506c"></script>
+<script src="app/parse.js?v=78d7f099"></script>
+<script src="app/app.js?v=09c8ab9d"></script>
 </body>
 </html>

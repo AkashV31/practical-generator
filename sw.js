@@ -5,13 +5,15 @@ const FILES = ['./', 'app/style.css', 'app/preview.css', 'app/template.js', 'app
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
 });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return;
-  e.respondWith(fetch(e.request).then((r) => {
-    if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy))); }
+  const plain = e.request.url.replace(/[?#].*/, ''); // one saved copy of each file, whatever its ?v= is
+  // "no-cache" asks the website whether the browser's own copy is still current, so old and new files never mix
+  e.respondWith(fetch(e.request.url, { cache: 'no-cache' }).then((r) => {
+    if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(plain, copy))); }
     return r;
-  }).catch(async () => (await caches.match(e.request, { ignoreSearch: true })) || Response.error()));
+  }).catch(async () => (await caches.match(plain)) || Response.error()));
 });
