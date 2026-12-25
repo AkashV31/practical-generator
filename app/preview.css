@@ -1,0 +1,37 @@
+/* Pages are drawn at real size, then scaled to fit the window. */
+#preview { max-width: 860px; margin: 0 auto; }
+#pageCount { text-align: center; }
+.frame { position: relative; margin: 0 auto 18px; width: calc(var(--w) * var(--zoom, 1)); height: calc(var(--h) * var(--zoom, 1)); box-shadow: 0 1px 6px rgb(28 36 64 / .22); }
+.page {
+  position: relative; overflow: hidden; background: #fff; color: #000;
+  transform: scale(var(--zoom, 1)); transform-origin: 0 0;
+  font-family: "Practical Serif", "Times New Roman", serif;
+  font-kerning: none; font-variant-ligatures: none; text-rendering: geometricPrecision;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.page > img { position: absolute; }
+.page.measure { position: absolute; left: -9999px; top: 0; width: auto; height: auto; overflow: visible; visibility: hidden; transform: none; }
+
+.dp { position: relative; white-space: pre-wrap; overflow-wrap: break-word; text-decoration-skip-ink: none; }
+.dp.tops img { vertical-align: top; }
+.dp .mark { position: absolute; }
+.dp .dot { font-size: 14pt; line-height: 1; }
+.dp .ring { font-size: 8pt; line-height: 2; }
+.dt { border-collapse: collapse; table-layout: fixed; }
+.dt td { border: .5pt solid #444; padding: 0 5.4pt; vertical-align: middle; }
+
+.foot { position: absolute; display: flex; justify-content: space-between; border-top: .5pt solid #a6a6a6; padding-top: 3pt; color: #464646; font-size: 8pt; line-height: 1.149; white-space: pre; }
+.rule { height: 1.5pt; background: #000; }
+
+/* only for printing straight from the browser with Ctrl + P; Save as PDF does not use this */
+@page { size: 8.5in 11in; margin: 0; }
+@page report { size: A4; margin: 0; }
+@media print {
+  body { display: block; background: none; min-height: 0; }
+  .side, .bar, .actions, .sheet, dialog, #pageCount { display: none !important; }
+  main, #preview { display: block !important; margin: 0; padding: 0; max-width: none; }
+  .frame { width: var(--w); height: var(--h); margin: 0; box-shadow: none; overflow: hidden; break-after: page; }
+  .frame.report { page: report; }
+  .frame:last-child { break-after: auto; }
+  .page { transform: none; }
+}

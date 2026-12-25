@@ -1,0 +1,593 @@
+(function () {
+  'use strict';
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+  // ---------- storage: every practical or report is one IndexedDB record ----------
+  let db;
+  const openDb = () => new Promise((ok, no) => {
+    const r = indexedDB.open('practicals', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('p', { keyPath: 'id' });
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  const store = (mode, fn) => new Promise((ok, no) => {
+    const tx = db.transaction('p', mode);
+    const r = fn(tx.objectStore('p'));
+    tx.oncomplete = () => ok(r.result);
+    tx.onerror = tx.onabort = () => no(tx.error);
+  });
+
+  let all = [];
+  let cur;
+  let timer;
+  const isReport = (p) => p.kind === 'report';
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
+
+  // ---------- new practicals and reports ----------
+  // They start with the subject, team and text sizes of the one that was open.
+  const createPractical = (from = {}) => ({
+    id: newId(), kind: 'practical', updated: Date.now(), subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
+    files: [{ name: '', code: '' }], images: [], theoryImages: [], stripBlank: true, clearWhite: false, lines: 4,
+  });
+
+  const LAYOUTS = {
+    industry: {
+      name: 'Industry Practice Project', reportType: 'Industry Practice Project', numbered: true, newPages: true,
+      tagline: 'Line under the title', hint: 'Monitor Progress in Online Courses',
+      sections: ['Abstract', 'Introduction', 'Project Description', 'Results and Discussions', 'Conclusion and Future Scope', 'References', 'Annexure (Code)'],
+    },
+    pbl: {
+      name: 'Project Based Learning', reportType: 'Report (Project Based Learning)', numbered: false, newPages: false,
+      tagline: 'SDG or line under the title', hint: '(SDG 9: Industry, Innovation and Infrastructure)',
+      sections: ['Abstract', 'Introduction', 'Theoretical Background', 'Problem Statement', 'Project Description and Methodology', 'Results and Discussion', 'Future Scope', 'Conclusion', 'References'],
+    },
+  };
+  const section = (name) => ({ name, text: '', images: [], files: [] });
+  const layoutParts = (layout) => {
+    const { reportType, numbered, newPages, sections } = LAYOUTS[layout];
+    return { layout, reportType, numbered, newPages, sections: sections.map(section), ...Docx.defaultSizes({ kind: 'report', layout }) };
+  };
+  function createReport(from = {}) {
+    const r = { id: newId(), kind: 'report', updated: Date.now(), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
+    for (const k of ['className', 'group', 'faculty', 'year']) r[k] = from[k] || '';
+    r.members = (from.members || [{ roll: '', name: '' }]).map((m) => ({ ...m }));
+    return r;
+  }
+  const create = (kind, from) => (kind === 'report' ? createReport : createPractical)(from);
+
+  // Changing the format of a report keeps everything already written.
+  function changeLayout(next) {
+    const was = LAYOUTS[cur.layout], parts = layoutParts(next);
+    const wasSizes = Docx.defaultSizes(cur);
+    if (cur.reportType && cur.reportType !== was.reportType) delete parts.reportType;
+    for (const k of Object.keys(wasSizes)) if (+cur[k] !== wasSizes[k]) delete parts[k];
+    const written = cur.sections.filter(Docx.hasContent);
+    if (written.length) {
+      const same = (a, b) => a.name.trim().toLowerCase() === b.name.toLowerCase();
+      parts.sections = [...cur.sections.filter((s) => Docx.hasContent(s) || parts.sections.some((x) => same(s, x)))];
+    }
+    Object.assign(cur, parts);
+  }
+
+  // ---------- saving ----------
+  const status = (t) => { $('#status').textContent = t; };
+
+  async function save() {
+    clearTimeout(timer);
+    timer = null;
+    const p = cur;
+    try {
+      if (db) { await store('readwrite', (s) => s.put(p)); status('Saved'); }
+    } catch (e) {
+      status(`Could not save: ${e && e.message ? e.message : 'browser storage error'}. Download the Word file to keep your work.`);
+    }
+  }
+  function changed() {
+    cur.updated = Date.now();
+    if (db) status('Saving…');
+    clearTimeout(timer);
+    timer = setTimeout(save, 400);
+    renderList();
+    if (tab === 'preview') { clearTimeout(drawing); drawing = setTimeout(draw, 250); }
+  }
+  addEventListener('visibilitychange', () => { if (document.hidden && timer) save(); });
+  addEventListener('pagehide', () => { if (timer) save(); });
+
+  // ---------- list ----------
+  const labels = (p) => (isReport(p)
+    ? [p.title || 'New report', LAYOUTS[p.layout].name]
+    : [[p.expNo ? `EXP ${p.expNo}` : 'New practical', p.subject].filter(Boolean).join(' - '), p.title || 'No title yet']);
+
+  function renderList() {
+    all.sort((a, b) => b.updated - a.updated);
+    $('#list').replaceChildren(...all.filter((p) => isReport(p) === isReport(cur)).map((p) => {
+      const li = document.createElement('li');
+      li.className = p === cur ? 'on' : '';
+      li.innerHTML = '<button class="open"><b></b><span></span></button><button class="x">Delete</button>';
+      [$('b', li).textContent, $('span', li).textContent] = labels(p);
+      $('.open', li).onclick = async () => { if (timer) await save(); show(p); menu(false); };
+      $('.x', li).onclick = () => remove(p);
+      return li;
+    }));
+    const n = +cur.expNo || cur.expNo || 7;
+    $('.lo').textContent = `LO ${n}.1`;
+    $('.co').textContent = `CO ${n}.1`;
+  }
+
+  async function remove(p) {
+    if (!confirm(`Delete "${p.title || (isReport(p) ? 'this report' : 'this practical')}"? This cannot be undone.`)) return;
+    if (p === cur) { clearTimeout(timer); timer = null; }
+    if (db) await store('readwrite', (s) => s.delete(p.id));
+    all = all.filter((x) => x !== p);
+    if (p === cur) openKind(p.kind || 'practical', p); else renderList();
+  }
+
+  // Shows the latest practical or report, or a new one if there is none.
+  function openKind(kind, from) {
+    let p = all.find((x) => isReport(x) === (kind === 'report'));
+    if (!p) all.push(p = create(kind, from));
+    show(p);
+  }
+
+  // ---------- editor ----------
+  function grow(t) {
+    if (t.tagName !== 'TEXTAREA' || t.closest('.file') || !t.offsetParent) return;
+    t.style.height = 'auto';
+    t.style.height = `${t.scrollHeight + 2}px`;
+  }
+
+  function show(p) {
+    cur = p;
+    Object.assign(p, Docx.sizesOf(p)); // fills in practicals saved before sizes could be changed
+    const report = isReport(p);
+    $('#kindPractical').setAttribute('aria-pressed', !report);
+    $('#kindReport').setAttribute('aria-pressed', report);
+    $('#new').textContent = report ? 'New report' : 'New practical';
+    $$('[data-for=report]').forEach((el) => { el.hidden = !report; });
+    setTab(tab);
+    $$('[data-k]').forEach((el) => {
+      const v = p[el.dataset.k];
+      if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
+      grow(el);
+    });
+    if (report) {
+      $('#taglineLabel').textContent = LAYOUTS[p.layout].tagline;
+      $('[data-k=tagline]').placeholder = LAYOUTS[p.layout].hint;
+      renderMembers();
+      renderSections();
+    } else {
+      renderFiles($('#files'), p, true);
+      renderImages($('#images'), p, 'images');
+      renderImages($('#theoryImages'), p, 'theoryImages', $('[data-k=theory]'));
+    }
+    renderList();
+    status('');
+    if (tab === 'preview') draw();
+  }
+
+  // Code files of a practical or of one report section. `always` keeps one empty box open.
+  function renderFiles(box, owner, always) {
+    box.replaceChildren(...owner.files.map((f, i) => {
+      const el = document.createElement('div');
+      el.className = 'file';
+      el.innerHTML = `<header><b>${i + 1}.</b><input type="text" placeholder="index.html" aria-label="File name" autocapitalize="off" autocorrect="off"><label class="check"><input type="checkbox"> One column</label><button class="x">Remove</button></header><textarea spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" placeholder="Paste the code here" aria-label="Code"></textarea>`;
+      const name = $('input[type=text]', el), one = $('input[type=checkbox]', el), code = $('textarea', el);
+      const fitRows = () => { code.rows = Math.min(20, Math.max(4, f.code.split('\n').length)); };
+      name.value = f.name; one.checked = !!f.oneCol; code.value = f.code;
+      fitRows();
+      name.oninput = () => { f.name = name.value; changed(); };
+      one.onchange = () => { f.oneCol = one.checked; changed(); };
+      code.oninput = () => { f.code = code.value; fitRows(); changed(); };
+      $('.x', el).onclick = () => {
+        if (f.code.trim() && !confirm(`Remove ${f.name || 'this file'}?`)) return;
+        owner.files.splice(i, 1);
+        if (always && !owner.files.length) owner.files.push({ name: '', code: '' });
+        renderFiles(box, owner, always); changed();
+      };
+      return el;
+    }));
+  }
+  function addFile(box, owner, always) {
+    owner.files.push({ name: '', code: '' });
+    renderFiles(box, owner, always); changed();
+    $$('input[type=text]', box).pop().focus();
+  }
+  async function loadCode(input, box, owner, always) {
+    const loaded = await Promise.all([...input.files].map(async (f) => ({ name: f.name, code: await f.text() })));
+    owner.files = [...owner.files.filter((f) => f.name || f.code), ...loaded];
+    input.value = '';
+    if (box.isConnected) { renderFiles(box, owner, always); changed(); }
+  }
+
+  // Pictures. With a `text` box, each picture has an [image n] marker saying where it goes.
+  const urls = new WeakMap();
+  function renderImages(box, owner, key, text) {
+    const list = owner[key];
+    (urls.get(box) || []).forEach(URL.revokeObjectURL);
+    const made = [];
+    urls.set(box, made);
+    box.replaceChildren(...list.map((img, i) => {
+      const size = text ? img.size || 'full' : Docx.effectiveSize(img, list);
+      const url = URL.createObjectURL(new Blob([img.bytes], { type: img.mime }));
+      made.push(url);
+      const again = () => { renderImages(box, owner, key, text); changed(); };
+      const el = document.createElement('figure');
+      el.className = size;
+      el.innerHTML = '<img alt=""><figcaption><span></span><button class="x size"></button><button class="x up">Move up</button><button class="x del">Remove</button></figcaption>';
+      $('img', el).src = url;
+      $('img', el).alt = `Picture ${i + 1}`;
+      $('span', el).textContent = text ? `[image ${i + 1}]` : `${i + 1}`;
+      $('.size', el).textContent = size === 'full' ? 'Make half width' : 'Make full width';
+      $('.size', el).onclick = () => { img.size = size === 'full' ? 'half' : 'full'; again(); };
+      $('.up', el).hidden = !!text || i === 0; // marked pictures are ordered by their markers
+      $('.up', el).onclick = () => { list.splice(i - 1, 0, list.splice(i, 1)[0]); again(); };
+      $('.del', el).onclick = () => {
+        if (!confirm(`Remove picture ${i + 1}?`)) return;
+        list.splice(i, 1);
+        if (text) { // drop its marker and renumber the later ones
+          text.value = text.value.replace(/^\[image (\d+)\]\n?/gim, (m, n) => (+n === i + 1 ? '' : +n > i + 1 ? m.replace(n, n - 1) : m));
+          text.dispatchEvent(new Event('input'));
+        }
+        again();
+      };
+      return el;
+    }));
+  }
+
+  const LARGEST = 2400; // px; more than enough for print, and phone photos are far bigger
+  async function readImage(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      let w = img.naturalWidth || 800, h = img.naturalHeight || 600;
+      let blob = file, mime = file.type;
+      const jpeg = mime === 'image/jpeg' ? Pdf.jpegInfo(new Uint8Array(await file.arrayBuffer())) : null;
+      // Redraw what Word would show wrongly: webp and svg, sideways or CMYK photos, and very large pictures.
+      const plain = mime === 'image/png' || (jpeg && jpeg.rotation === 1 && jpeg.channels === 3);
+      if (!plain || Math.max(w, h) > LARGEST) {
+        const k = Math.min(1, LARGEST / Math.max(w, h));
+        w = Math.round(w * k); h = Math.round(h * k);
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        mime = mime === 'image/jpeg' ? mime : 'image/png';
+        blob = await new Promise((ok) => c.toBlob(ok, mime, 0.9));
+        c.width = c.height = 0;
+      }
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), mime, w, h };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  async function addImages(files, box, owner, key, text) {
+    const failed = [];
+    for (const f of files) {
+      try {
+        owner[key].push(await readImage(f));
+        if (text && box.isConnected) {
+          const at = text.selectionEnd ?? text.value.length;
+          const before = text.value.slice(0, at), after = text.value.slice(at);
+          const start = `${before}${before && !before.endsWith('\n') ? '\n' : ''}[image ${owner[key].length}]\n`;
+          text.value = start + after.replace(/^\n/, '');
+          text.setSelectionRange(start.length, start.length);
+          text.dispatchEvent(new Event('input'));
+        }
+      } catch { failed.push(f.name || 'pasted picture'); }
+    }
+    if (box.isConnected) { renderImages(box, owner, key, text); changed(); }
+    if (failed.length) { clearTimeout(timer); await save(); status(`Could not read ${failed.join(', ')}. Use a PNG or JPG.`); }
+  }
+
+  // ---------- formatting buttons above a text box ----------
+  function addTools(t) {
+    const bar = document.createElement('div');
+    bar.className = 'tools';
+    const lines = (fn) => () => { // changes every selected line
+      const from = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1;
+      const end = t.value.indexOf('\n', t.selectionEnd), to = end < 0 ? t.value.length : end;
+      const next = t.value.slice(from, to).split('\n').map(fn).join('\n');
+      t.setRangeText(next, from, to, 'end');
+    };
+    const strip = (l) => l.replace(/^\s*(#{1,6}\s+|[-*•]\s+|\d{1,3}[.)]\s+)/, '');
+    const toggle = (test, mark) => lines((l, i) => (test.test(l) ? strip(l) : mark(i) + strip(l)));
+    const wrap = (m) => () => {
+      const { selectionStart: a, selectionEnd: b } = t;
+      t.setRangeText(m + t.value.slice(a, b) + m, a, b, 'end');
+      if (a === b) t.setSelectionRange(a + m.length, a + m.length);
+    };
+    const table = () => {
+      const at = t.selectionEnd, gap = at && t.value[at - 1] !== '\n' ? '\n' : '';
+      t.setRangeText(`${gap}| Heading 1 | Heading 2 |\n| Text | Text |\n`, at, at, 'end');
+    };
+    for (const [name, run] of [['Sub-heading', toggle(/^\s*#/, () => '## ')], ['Bullet', toggle(/^\s*[-*•]\s/, () => '- ')], ['Numbered', toggle(/^\s*\d+[.)]\s/, (i) => `${i + 1}. `)], ['Bold', wrap('**')], ['Italic', wrap('*')], ['Table', table]]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'x';
+      b.textContent = name;
+      b.onpointerdown = (e) => e.preventDefault(); // keeps the text box and its selection active
+      b.onclick = () => { t.focus(); run(); t.dispatchEvent(new Event('input')); };
+      bar.append(b);
+    }
+    t.before(bar);
+  }
+
+  // ---------- report: team and sections ----------
+  function renderMembers() {
+    $('#members').replaceChildren(...cur.members.map((m, i) => {
+      const el = document.createElement('div');
+      el.className = 'member';
+      el.innerHTML = '<input placeholder="Roll No." inputmode="numeric" aria-label="Roll number"><input placeholder="Name" autocapitalize="words" aria-label="Name"><button class="x">Remove</button>';
+      const [roll, name] = $$('input', el);
+      roll.value = m.roll; name.value = m.name;
+      roll.oninput = () => { m.roll = roll.value; changed(); };
+      name.oninput = () => { m.name = name.value; changed(); };
+      $('.x', el).onclick = () => { cur.members.splice(i, 1); if (!cur.members.length) cur.members.push({ roll: '', name: '' }); renderMembers(); changed(); };
+      return el;
+    }));
+  }
+
+  let active = null; // the report section last typed in; pasted pictures go there
+  function renderSections() {
+    active = null;
+    $('#sections').replaceChildren(...cur.sections.map((s, i) => {
+      const el = document.createElement('div');
+      el.className = 'part';
+      el.innerHTML = '<header><input class="name" placeholder="Section name" aria-label="Section name"><button class="x up">Move up</button><button class="x down">Move down</button><button class="x del">Remove</button></header>' +
+        '<textarea class="text" aria-label="Section text"></textarea><div class="thumbs"></div><div class="files"></div>' +
+        '<label class="btn small">Add pictures<input type="file" accept="image/*" multiple hidden></label><button class="btn small code">Add code</button><label class="btn small">Load code files<input type="file" multiple hidden></label>';
+      const name = $('.name', el), text = $('.text', el), thumbs = $('.thumbs', el), files = $('.files', el);
+      const [pick, load] = $$('input[type=file]', el);
+      name.value = s.name; text.value = s.text;
+      addTools(text);
+      name.oninput = () => { s.name = name.value; changed(); };
+      text.oninput = () => { s.text = text.value; grow(text); changed(); };
+      const add = (list) => addImages(list, thumbs, s, 'images', text);
+      el.addEventListener('focusin', () => { active = add; });
+      pick.onchange = async () => { await add([...pick.files]); pick.value = ''; };
+      $('.code', el).onclick = () => addFile(files, s);
+      load.onchange = () => loadCode(load, files, s);
+      const move = (by) => () => { cur.sections.splice(i + by, 0, cur.sections.splice(i, 1)[0]); renderSections(); changed(); };
+      $('.up', el).disabled = i === 0;
+      $('.down', el).disabled = i === cur.sections.length - 1;
+      $('.up', el).onclick = move(-1);
+      $('.down', el).onclick = move(1);
+      $('.del', el).onclick = () => {
+        if (Docx.hasContent(s) && !confirm(`Remove "${s.name || 'this section'}" and everything in it?`)) return;
+        cur.sections.splice(i, 1); renderSections(); changed();
+      };
+      renderFiles(files, s);
+      renderImages(thumbs, s, 'images', text);
+      return el;
+    }));
+    $$('#sections .text').forEach(grow);
+  }
+
+  // ---------- events ----------
+  $$('[data-rich]').forEach(addTools);
+  $$('[data-k]').forEach((el) => el.addEventListener('input', () => {
+    if (el.dataset.k === 'layout') { changeLayout(el.value); show(cur); changed(); return; }
+    cur[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
+    grow(el);
+    changed();
+  }));
+  const toPractical = (files, key) => addImages(files, $(`#${key}`), cur, key, key === 'theoryImages' ? $('[data-k=theory]') : undefined);
+  $$('[data-pick]').forEach((el) => el.addEventListener('change', async () => { await toPractical([...el.files], el.dataset.pick); el.value = ''; }));
+  $('#addFile').onclick = () => addFile($('#files'), cur, true);
+  $('#loadCode').onchange = (e) => loadCode(e.target, $('#files'), cur, true);
+  $('#addMember').onclick = () => { cur.members.push({ roll: '', name: '' }); renderMembers(); changed(); $('.member:last-child input').focus(); };
+  $('#addSection').onclick = () => { cur.sections.push(section('')); renderSections(); changed(); $('.part:last-child .name').focus(); };
+  $('#new').onclick = async () => {
+    if (timer) await save();
+    const p = create(cur.kind || 'practical', cur);
+    all.push(p);
+    setTab('edit');
+    show(p);
+    menu(false);
+    $(isReport(p) ? '#reportSheet [data-k=title]' : '[data-k=expNo]').focus();
+  };
+  const switchKind = (kind) => async () => { if (isReport(cur) === (kind === 'report')) return; if (timer) await save(); openKind(kind); };
+  $('#kindPractical').onclick = switchKind('practical');
+  $('#kindReport').onclick = switchKind('report');
+
+  function takePictures(pics, target) {
+    if (!isReport(cur)) return toPractical(pics, target?.matches?.('[data-k=theory]') ? 'theoryImages' : 'images');
+    if (active) return active(pics);
+    status('Click inside a section first, then paste the picture.');
+  }
+  document.addEventListener('paste', (e) => {
+    if ($('#paste').open) return;
+    const pics = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+    // Copying from Word puts both text and a picture on the clipboard: inside a text box, the text wins.
+    if (!pics.length || (e.target.matches?.('textarea, input') && e.clipboardData.getData('text/plain'))) return;
+    e.preventDefault();
+    takePictures(pics, e.target);
+  });
+  const hasFiles = (e) => e.dataTransfer.types.includes('Files');
+  $$('.sheet').forEach((sheet) => {
+    sheet.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); sheet.classList.add('dropping'); } });
+    sheet.addEventListener('dragleave', () => sheet.classList.remove('dropping'));
+    sheet.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      sheet.classList.remove('dropping');
+      const part = e.target.closest?.('.part');
+      if (part) part.dispatchEvent(new Event('focusin'));
+      takePictures([...e.dataTransfer.files].filter((f) => f.type.startsWith('image/')));
+    });
+  });
+
+  // ---------- phone: the list and the text sizes open on demand ----------
+  function menu(open) {
+    document.body.classList.toggle('menu', open);
+    $('#shade').hidden = !open;
+    $('#menu').setAttribute('aria-expanded', open);
+  }
+  $('#menu').onclick = () => menu(!document.body.classList.contains('menu'));
+  $('#shade').onclick = () => menu(false);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') menu(false); });
+  $('#options').onclick = () => { const open = $('#sizes').classList.toggle('open'); $('#options').setAttribute('aria-expanded', open); };
+
+  // ---------- paste everything at once ----------
+  const NAMES = { expNo: 'Number', title: 'Title', aim: 'Aim', objective: 'Learning Objective', tools: 'Tools', theory: 'Theory', applications: 'Applications', procedure: 'Procedure', files: 'Code', result: 'Result', lo: 'Learning Outcomes', co: 'Course Outcomes', viva: 'Viva Questions' };
+  const COVER = { title: 'Title', className: 'Class', group: 'Group', faculty: 'Faculty', year: 'Year', members: 'Team' };
+  const count = (n) => `${n} file${n > 1 ? 's' : ''}`;
+  let parsed = {};
+  $('#openPaste').onclick = () => {
+    const report = isReport(cur);
+    $('#pasteTitle').textContent = report ? 'Paste whole report' : 'Paste whole practical';
+    $('#pasteHeads').textContent = report ? 'Abstract, Introduction, Methodology and References' : 'Aim, Theory, Code and Viva Questions';
+    $('#pasteText').placeholder = report
+      ? 'Topic: E-Learning Progress Tracker\n\nAbstract\nThis project…\n\nIntroduction\n2.1 Background\nOnline learning…\n\nReferences\n1. …'
+      : 'Experiment 7 – Session handling\n\nAim: To write a…\n\nTheory:\nHTTP is a stateless protocol…\n\nCode:\n1. index.jsp\n…';
+    $('#pasteText').value = '';
+    $('#pasteText').dispatchEvent(new Event('input'));
+    $('#paste').returnValue = '';
+    $('#paste').showModal();
+    $('#pasteText').focus();
+  };
+  $('#pasteText').oninput = (e) => {
+    const report = isReport(cur);
+    parsed = report ? Parse.parseReport(e.target.value) : Parse.parsePractical(e.target.value);
+    const found = report
+      ? [...Object.keys(COVER).filter((k) => parsed[k]).map((k) => COVER[k]), ...parsed.sections.map((s) => (s.files ? `${s.name} (${count(s.files.length)})` : s.name))]
+      : Object.keys(NAMES).filter((k) => parsed[k]).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k]));
+    $('#pasteOk').disabled = !found.length;
+    $('#pasteFound').textContent = found.length ? `Found: ${found.join(', ')}` : e.target.value.trim() ? `No headings found. Put each heading, such as "${report ? 'Abstract' : 'Theory:'}", on its own line.` : '';
+  };
+  $('#paste').addEventListener('close', () => {
+    if ($('#paste').returnValue !== 'ok') return;
+    if (isReport(cur)) {
+      const { sections, ...cover } = parsed;
+      Object.assign(cur, cover);
+      const key = (s) => s.name.toLowerCase().replace(/\(.*\)/, '').replace(/&/g, 'and').replace(/[^a-z]/g, '').replace(/s$/, '').replace('abstraction', 'abstract');
+      let at = 0;
+      for (const s of sections) {
+        const i = cur.sections.findIndex((x) => key(x) === key(s));
+        if (i >= 0) { Object.assign(cur.sections[i], s); at = i + 1; } else cur.sections.splice(at++, 0, { ...section(s.name), ...s });
+      }
+    } else Object.assign(cur, parsed);
+    show(cur);
+    changed();
+  });
+
+  // ---------- preview ----------
+  let tab = 'edit';
+  let drawing;
+  let pageWidth = 816;
+  async function draw() { // resolves to true once the pages on screen are up to date
+    clearTimeout(drawing);
+    try {
+      const made = await Preview.render($('#pages'), cur, TEMPLATE);
+      if (!made) return false;
+      pageWidth = made.width;
+      zoom();
+      $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page.`;
+      return true;
+    } catch (e) {
+      $('#pageCount').textContent = `Could not draw the preview: ${e.message}`;
+      return false;
+    }
+  }
+  const zoom = () => { const w = $('#preview').clientWidth; if (w) $('#pages').style.setProperty('--zoom', Math.min(1, w / pageWidth)); };
+  addEventListener('resize', () => { zoom(); if (tab === 'edit') $$('.sheet textarea').forEach(grow); });
+
+  function setTab(name) {
+    tab = name;
+    const report = isReport(cur);
+    $('#sheet').hidden = name !== 'edit' || report;
+    $('#reportSheet').hidden = name !== 'edit' || !report;
+    $('#preview').hidden = name !== 'preview';
+    $('#tabEdit').setAttribute('aria-selected', name === 'edit');
+    $('#tabPreview').setAttribute('aria-selected', name === 'preview');
+    if (name === 'edit') $$('.sheet textarea').forEach(grow); // text boxes cannot be measured while hidden
+    else zoom();
+  }
+  $('#tabEdit').onclick = () => setTab('edit');
+  $('#tabPreview').onclick = () => { setTab('preview'); scrollTo(0, 0); draw(); };
+  $('[role=tablist]').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const other = $(tab === 'edit' ? '#tabPreview' : '#tabEdit');
+    other.click();
+    other.focus();
+  });
+  $('#resetSizes').onclick = () => {
+    const sizes = Docx.defaultSizes(cur);
+    Object.assign(cur, sizes);
+    Object.keys(sizes).forEach((k) => { $(`[data-k=${k}]`).value = cur[k]; });
+    changed();
+  };
+
+  // ---------- export ----------
+  const trim = (k) => String(cur[k] || '').trim();
+  const exportName = () => (isReport(cur) ? `${trim('title')} - Report` : `EXP ${trim('expNo')}${trim('subject') ? ` - ${trim('subject')}` : ''}`).replace(/[\\/:*?"<>|]/g, '-');
+  function ready() {
+    const report = isReport(cur);
+    const missing = !report && !trim('expNo') ? 'expNo' : !trim('title') ? 'title' : null;
+    if (!missing) return true;
+    setTab('edit');
+    status(report ? 'Add the project title first.' : 'Add the experiment number and title first.');
+    $(`${report ? '#reportSheet' : '#sheet'} [data-k=${missing}]`).focus();
+    return false;
+  }
+  function leftOut() {
+    let empty;
+    if (isReport(cur)) empty = cur.sections.filter((s) => !Docx.hasContent(s)).map((s) => s.name || 'unnamed section');
+    else {
+      const has = (k) => (k === 'files' ? cur.files.some((f) => f.code.trim()) : k === 'images' ? cur.images.length : trim(k));
+      empty = Object.entries({ aim: 'Aim', objective: 'Learning Objective', tools: 'Tools', theory: 'Theory', files: cur.codeLabel, images: 'Output', result: 'Result', lo: 'Learning Outcomes', co: 'Course Outcomes', viva: 'Viva Questions' }).filter(([k]) => !has(k)).map(([, v]) => v);
+    }
+    return empty.length ? ` Left out because empty: ${empty.join(', ')}.` : '';
+  }
+  function give(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    status(`Downloaded ${name}.${leftOut()}`);
+  }
+  // Runs one export at a time and reports what went wrong, if anything.
+  const exporter = (what, work) => async () => {
+    if (!ready()) return;
+    const buttons = [$('#pdf'), $('#download')];
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      if (timer) await save();
+      status(`Making the ${what}…`);
+      await work();
+    } catch (e) {
+      status(`Could not make the ${what}: ${e.message}`);
+    } finally { buttons.forEach((b) => { b.disabled = false; }); }
+  };
+
+  $('#pdf').onclick = exporter('PDF', async () => {
+    setTab('preview');
+    if (!await draw()) throw new Error('the preview was still changing, try again');
+    give(await Pdf.build($$('#pages .page'), exportName()), `${exportName()}.pdf`);
+  });
+  $('#download').onclick = exporter('Word file', async () => {
+    const pages = isReport(cur) ? await Preview.pageNumbers(cur, TEMPLATE) : {};
+    give(new Blob([Docx.buildDocx(cur, TEMPLATE, pages)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${exportName()}.docx`);
+  });
+
+  // ---------- start ----------
+  (async () => {
+    $$('.banner').forEach((b) => { b.src = `data:image/jpeg;base64,${TEMPLATE.binary[TEMPLATE.banner]}`; });
+    let problem = '';
+    try { db = await openDb(); all = await store('readonly', (s) => s.getAll()); } catch { problem = 'This browser is blocking storage, so your work will not be kept after you close the page.'; }
+    if (!all.length) all.push(createPractical());
+    all.sort((a, b) => b.updated - a.updated);
+    show(all[0]);
+    if (problem) status(problem);
+    if (isSecureContext && location.protocol.startsWith('http')) { // on the website: works offline and can be added to the home screen
+      const link = document.createElement('link');
+      link.rel = 'manifest';
+      link.href = 'manifest.webmanifest';
+      document.head.append(link);
+      navigator.serviceWorker?.register('sw.js').catch(() => {});
+      navigator.storage?.persist?.().catch(() => {});
+    }
+  })();
+})();

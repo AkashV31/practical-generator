@@ -1,0 +1,7 @@
+# Sample practicals and reports: they contain names and roll numbers, so they stay off the website.
+reference/
+.claude/
+*.docx
+*.pdf
+~$*
+__pycache__/

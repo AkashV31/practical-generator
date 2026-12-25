@@ -1,0 +1,532 @@
+// Turns a practical or a report (plain object) into a .docx in the TCET format.
+// Measurements and paragraph formatting are copied from "EXP 10 - NWT.docx" and the two sample reports.
+(function (root) {
+  'use strict';
+
+  const EMU_PER_TWIP = 635;
+  // Page sizes and margins in twips (1/20 pt). colRight is the right margin of two-column code.
+  const PAGES = {
+    practical: { w: 12240, h: 15840, top: 1440, right: 1041, bottom: 993, left: 993, header: 144, footer: 720, colRight: 758 },
+    report: { w: 11909, h: 16834, top: 1872, right: 1181, bottom: 1037, left: 1181, header: 230, footer: 432, colRight: 1181 },
+  };
+  const FOOTER = 'Department of Artificial Intelligence & Data Science  |  TCET';
+  const SHORT_FILE = 6; // lines; these stay in one column and are never split across pages
+  // Point sizes in the college format. Each practical or report can override them.
+  const SIZES = {
+    practical: { titleSize: 14, headSize: 12, textSize: 12, codeSize: 10 },
+    industry: { titleSize: 20, headSize: 16, subSize: 14, textSize: 12, codeSize: 10 },
+    pbl: { titleSize: 16, headSize: 16, subSize: 13, textSize: 12, codeSize: 10 },
+  };
+  const MAX_HEIGHT = { full: 4600000, half: 3600000 };
+
+  // ---------- small XML helpers ----------
+
+  const esc = (s) => String(s)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  function run(text, f = {}) {
+    const props =
+      (f.b ? '<w:b/><w:bCs/>' : '') + (f.i ? '<w:i/><w:iCs/>' : '') +
+      (f.sz ? `<w:sz w:val="${f.sz}"/><w:szCs w:val="${f.sz}"/>` : '') +
+      (f.u ? '<w:u w:val="single"/>' : '');
+    return `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ''}<w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
+  }
+
+  // **bold**, *italic* and `command` (italic, as in the references)
+  const INLINE = /\*\*(.+?)\*\*|`([^`]+)`|(?<![\w*])\*(?![\s*])([^*]+?)(?<![\s*])\*(?![\w*])/g;
+  function inline(text, base = {}) {
+    let out = '', at = 0;
+    for (const m of text.matchAll(INLINE)) {
+      if (m.index > at) out += run(text.slice(at, m.index), base);
+      out += m[1] !== undefined ? run(m[1], { ...base, b: true }) : run(m[2] ?? m[3], { ...base, i: true });
+      at = m.index + m[0].length;
+    }
+    return at < text.length ? out + run(text.slice(at), base) : out;
+  }
+
+  // Paragraphs stay objects until the end so a section break can be attached to the last one.
+  const para = (runs = '', o = {}) => ({ runs, line: 240, after: 0, jc: 'both', ...o });
+
+  function paraXml(p) {
+    return '<w:p><w:pPr>' +
+      (p.keepNext ? '<w:keepNext/>' : '') +
+      (p.newPage ? '<w:pageBreakBefore/>' : '') +
+      (p.num ? `<w:numPr><w:ilvl w:val="${p.level || 0}"/><w:numId w:val="${p.num}"/></w:numPr>` : '') +
+      (p.border || '') +
+      `<w:spacing ${p.before ? `w:before="${p.before}" ` : ''}w:after="${p.after}" w:line="${p.line}" w:lineRule="auto"/>` +
+      (p.jc ? `<w:jc w:val="${p.jc}"/>` : '') +
+      (p.alignTop ? '<w:textAlignment w:val="top"/>' : '') +
+      (p.outline !== undefined ? `<w:outlineLvl w:val="${p.outline}"/>` : '') +
+      (p.markSize ? `<w:rPr><w:sz w:val="${p.markSize}"/><w:szCs w:val="${p.markSize}"/></w:rPr>` : '') +
+      (p.sect || '') +
+      `</w:pPr>${p.runs}</w:p>`;
+  }
+
+  function sectPr(g, { first, continuous, columns = 1 }) {
+    return '<w:sectPr>' +
+      (first ? '<w:headerReference w:type="default" r:id="rIdHeader"/><w:footerReference w:type="default" r:id="rIdFooter"/>' : '') +
+      (continuous ? '<w:type w:val="continuous"/>' : '') +
+      `<w:pgSz w:w="${g.w}" w:h="${g.h}"/>` +
+      `<w:pgMar w:top="${g.top}" w:right="${columns > 1 ? g.colRight : g.right}" w:bottom="${g.bottom}" w:left="${g.left}" w:header="${g.header}" w:footer="${g.footer}" w:gutter="0"/>` +
+      (columns > 1 ? `<w:cols w:num="${columns}" w:space="284"/>` : '<w:cols w:space="720"/>') +
+      '</w:sectPr>';
+  }
+
+  // ---------- pictures ----------
+
+  // Until a size is picked, a lone screenshot is full width and several go two per row.
+  const effectiveSize = (img, list) => img.size || (list.length === 1 ? 'full' : 'half');
+
+  function fit(img, size, textWidth) {
+    const maxW = Math.floor(textWidth * EMU_PER_TWIP * (size === 'full' ? 1 : 0.485));
+    const scale = Math.min(maxW / img.w, MAX_HEIGHT[size] / img.h);
+    return { cx: Math.round(img.w * scale), cy: Math.round(img.h * scale) };
+  }
+
+  function pictureRun(id, { cx, cy }, clear, washed) {
+    const clr = '<a:clrChange><a:clrFrom><a:srgbClr val="FFFFFF"/></a:clrFrom><a:clrTo><a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr></a:clrTo></a:clrChange>';
+    return '<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>' +
+      `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${1000 + id}" name="Picture ${id}"/>` +
+      '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+      '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      `<pic:nvPicPr><pic:cNvPr id="${1000 + id}" name="Picture ${id}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+      `<pic:blipFill><a:blip r:embed="rIdImg${id}">${washed ? '<a:lum bright="70000" contrast="-70000"/>' : clear ? clr : ''}</a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+      '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+  }
+
+  // ---------- text -> lines ----------
+
+  const linesOf = (s) => (s || '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+  const BULLET = /^(\s*)[-*•●▪○◦]\s+(.*)$/;
+  const NUMBER = /^(\s*)(\d{1,3})[.)]\s+(.*)$/;
+  const unmark = (l) => l.trim().replace(/^[-*•●▪○◦]\s+/, '').replace(/^\d{1,3}[.)]\s+/, '');
+  // Accepts "LO 7.1:", "**LO7.1** ", "CO8.2 -" and drops it; the app numbers these itself.
+  const unlabel = (l) => unmark(l).replace(/^\**\s*[LC]O\s*\d+(\.\d+)?\s*\**\s*[:.\-–]?\s*\**\s*/i, '');
+
+  const kindOf = (d) => (d.kind === 'report' ? 'report' : 'practical');
+  const defaultSizes = (d) => SIZES[kindOf(d) === 'practical' ? 'practical' : d.layout] || SIZES.industry;
+  const sizesOf = (d) => Object.fromEntries(Object.entries(defaultSizes(d)).map(([k, v]) => [k, Math.min(40, Math.max(6, +d[k] || v))]));
+  const hasContent = (s) => !!((s.text || '').trim() || (s.images || []).length || (s.files || []).some((f) => (f.code || '').trim()));
+
+  // ---------- document ----------
+
+  // `pageOf` (bookmark -> page number) fills in a report's contents page; the preview works it out.
+  function buildDocument(d, tpl, pageOf = {}) {
+    const report = kindOf(d) === 'report';
+    const geo = PAGES[kindOf(d)];
+    const textWidth = geo.w - geo.left - geo.right;
+    const blocks = [];
+    const images = [];
+    const lists = []; // start number of each numbered list; numId = index + 2 (1 is the bullet list)
+    let sections = 0;
+    let before = 0;
+    const tableFill = !report ? 'D9EAF7' : d.layout === 'pbl' ? 'F0F0F0' : 'D9E2F3';
+    const { titleSize, headSize, subSize = headSize, textSize, codeSize } = sizesOf(d);
+    const head = { b: true, sz: headSize * 2 };
+
+    const add = (runs, o) => {
+      const p = para(runs, { before, ...o });
+      const last = blocks[blocks.length - 1];
+      if (report && p.before && last && last.after) { p.before = Math.max(p.before, last.after); last.after = 0; } // Word would add the two up
+      before = 0;
+      blocks.push(p);
+      return p;
+    };
+    // One empty line before whatever comes next. Unlike a blank paragraph, Word drops it at the top of a page.
+    const gap = () => { before = 23 * textSize; };
+    const blank = (o) => add('', o);
+    const heading = (label, extra = '', o = {}) => add(run(label, { ...head, u: true }) + extra, { keepNext: true, ...o });
+    const itemGap = report ? { after: 60 } : {};
+    const bullet = (t, level = 0) => add(inline(t), { num: 1, level, ...itemGap });
+    const newList = (start = 1) => lists.push(start) + 1;
+
+    function endSection(columns) {
+      const last = blocks[blocks.length - 1];
+      const target = !last || typeof last === 'string' || last.sect ? blank() : last;
+      target.sect = sectPr(geo, { first: sections === 0, continuous: sections > 0, columns });
+      sections++;
+    }
+
+    function placeImages(list) {
+      const pics = list.map((img) => {
+        images.push(img);
+        const size = effectiveSize(img, list);
+        return { size, xml: pictureRun(images.length, fit(img, size, textWidth), d.clearWhite) };
+      });
+      for (let i = 0; i < pics.length; i++) {
+        const pair = pics[i].size === 'half' && pics[i + 1] && pics[i + 1].size === 'half';
+        add(pics[i].xml + (pair ? run(' ') + pics[++i].xml : ''), { jc: 'center', after: 100, alignTop: true });
+      }
+    }
+
+    // rows hold ready-made runs; the first row is the heading
+    function grid(rows, { widths, fill = 'D9EAF7', jc = 'left', height = 0, centre = false }) {
+      const edge = (n) => `<w:${n} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`;
+      blocks.push(`<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a, b) => a + b, 0)}" w:type="dxa"/>${centre ? '<w:jc w:val="center"/>' : ''}<w:tblBorders>` +
+        ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(edge).join('') +
+        '</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' +
+        widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('') + '</w:tblGrid>' +
+        rows.map((r, ri) => `<w:tr><w:trPr><w:cantSplit/>${height ? `<w:trHeight w:val="${height}"/>` : ''}</w:trPr>` + widths.map((w, ci) =>
+          `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${ri === 0 ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}<w:vAlign w:val="center"/></w:tcPr>` +
+          paraXml(para(r[ci] || '', { jc })) + '</w:tc>').join('') + '</w:tr>').join('') +
+        '</w:tbl>');
+      blank({ markSize: 8 });
+    }
+
+    function table(rows) {
+      const cells = rows.map((r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
+        .filter((r) => !r.every((c) => /^:?-+:?$/.test(c)));
+      const cols = Math.max(...cells.map((r) => r.length));
+      grid(cells.map((r, ri) => r.map((c) => inline(c, { b: ri === 0 }))), { widths: Array(cols).fill(Math.floor(textWidth / cols)), fill: tableFill });
+    }
+
+    // Free text: paragraphs, "- " bullets, "1. " numbering, | tables |, [image 1], ``` code ```
+    // `number` gives the number for each sub-heading of a numbered report section.
+    function rich(text, pics = [], number) {
+      const lines = linesOf(text);
+      const used = new Set();
+      let list = 0, broken = true;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const pic = line.trim().match(/^\[image (\d+)\]$/i);
+        if (pic) {
+          const img = pics[pic[1] - 1];
+          if (img && !used.has(img)) { used.add(img); placeImages([{ ...img, size: img.size || 'full' }]); }
+          continue;
+        }
+        if (/^\s*\|.*\|$/.test(line)) {
+          let end = i;
+          while (end + 1 < lines.length && /^\s*\|.*\|$/.test(lines[end + 1])) end++;
+          table(lines.slice(i, end + 1));
+          i = end;
+          continue;
+        }
+        if (/^\s*(```|~~~)/.test(line)) {
+          const code = [];
+          while (++i < lines.length && !/^\s*(```|~~~)/.test(lines[i])) code.push(lines[i]);
+          code.forEach((l) => add(run(l.replace(/\t/g, '    '), { sz: codeSize * 2 }), { jc: '', markSize: codeSize * 2 }));
+          if (report && code.length) before = 120;
+          continue;
+        }
+        // In reports "2.1 Background" on its own line is a sub-heading as well.
+        const sub = line.match(/^\s*#{1,6}\s+(.*)$/) || (report && line.length < 90 && line.match(/^\s*\**(\d+(?:\.\d+)+\.?\s+.*[^.\s])$/));
+        const b = line.match(BULLET);
+        const n = line.match(NUMBER);
+        if (sub) {
+          const name = sub[1].replace(/\*\*/g, '').trim();
+          if (!report) add(run(name, head), { keepNext: true });
+          else {
+            const top = blocks[blocks.length - 1].outline === 0; // straight after the section heading
+            add(run(number ? `${number()} ${name.replace(/^\d+(\.\d+)*[.)]?\s+/, '')}` : name, { b: true, sz: subSize * 2 }), { keepNext: true, before: top ? 0 : 200, after: 60, outline: 1 });
+          }
+          broken = true;
+        }
+        else if (b) bullet(b[2], b[1].replace(/\t/g, '  ').length >= 2 ? 1 : 0);
+        else if (n) {
+          if (!list || (n[2] === '1' && broken)) list = newList(+n[2]);
+          broken = false;
+          add(inline(n[3]), { num: list, ...itemGap });
+        } else { add(inline(line.trim()), report ? { after: 120 } : {}); broken = true; }
+      }
+      const rest = pics.filter((p) => !used.has(p));
+      if (rest.length) placeImages(rest);
+    }
+
+    const section = (label, body) => { heading(label); body(); gap(); };
+    const filled = (s) => linesOf(s).length > 0;
+
+    // Each file is a name plus its code in two columns, or one if it is short.
+    function codeFiles(list, name) {
+      const files = (list || []).filter((f) => (f.code || '').trim());
+      files.forEach((f, i) => {
+        name(f, i, files.length);
+        let code = f.code.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n').map((l) => l.replace(/\s+$/, ''));
+        if (d.stripBlank !== false) code = code.filter((l) => l);
+        while (code.length && !code[0]) code.shift();
+        while (code.length && !code[code.length - 1]) code.pop();
+        const oneCol = f.oneCol || code.length <= SHORT_FILE;
+        if (!oneCol) endSection(1);
+        code.forEach((l, n) => add(l ? run(l, { sz: codeSize * 2 }) : '', { jc: '', markSize: codeSize * 2, keepNext: code.length <= SHORT_FILE && n < code.length - 1 }));
+        if (!oneCol) endSection(2);
+        gap();
+      });
+    }
+
+    if (report) reportBody(); else practicalBody();
+
+    const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + tpl.documentTag + '<w:body>' +
+      blocks.map((b) => (typeof b === 'string' ? b : paraXml(b))).join('') +
+      sectPr(geo, { first: sections === 0, continuous: sections > 0 }) + '</w:body></w:document>';
+    return { xml, images, lists };
+
+    // ---------- report ----------
+    function reportBody() {
+      const pbl = d.layout === 'pbl';
+      const text = (k) => String(d[k] || '').trim();
+      const line = (t, f = {}, o = {}) => add(run(t, f), { jc: 'center', ...o });
+      const space = (n, size) => { for (let i = 0; i < n; i++) blank({ jc: 'center', markSize: size * 2 }); };
+      const pt = (delta) => Math.max(6, titleSize + delta) * 2;
+      const members = (d.members || []).filter((m) => (m.roll || '').trim() || (m.name || '').trim());
+      const rows = (sign) => [['Roll No.', 'Name', ...(sign ? ['Signature'] : [])].map((t) => run(t, { b: true, sz: 22 })),
+        ...members.map((m) => [run((m.roll || '').trim(), { sz: 22 }), run((m.name || '').trim(), { sz: 22 })])];
+      const height = members.length > 6 ? 440 : 720;
+
+      // --- cover page ---
+      if (pbl) {
+        const mark = Object.keys(tpl.binary).find((p) => p !== tpl.banner);
+        images.push({ part: mark });
+        add(pictureRun(images.length, { cx: 1168400, cy: 1309860 }, false, true), { jc: 'center', after: 200 });
+        line(text('reportType') || 'Report (Project Based Learning)', { b: true, sz: pt(0) }, { after: 280 });
+        const rolls = members.map((m) => (m.roll || '').trim()).filter(Boolean).join(', ');
+        const bold = (t) => t && line(t, { b: true }, { after: 200 });
+        bold(text('faculty') && `By Faculty: ${text('faculty')}`);
+        bold(text('className'));
+        bold(text('group') && `By Group No. ${text('group')}${rolls ? ` (${rolls})` : ''}`);
+        bold('Project Title:');
+        line(text('title'), { b: true }, { after: 120 });
+        if (text('tagline')) line(text('tagline'), { b: true }, { after: 200 });
+        if (members.length) {
+          add(run('Team Members:'), { jc: 'left', after: 40 });
+          grid(rows(true), { widths: [1400, 4700, 3300], jc: 'center', fill: tableFill, height, centre: true });
+        }
+        space(1, 12);
+        line(`Report submitted for the subject ${text('subject') || 'Project Based Learning'}`, {}, { after: 80 });
+        if (text('faculty')) line(`Under the guidance of Faculty: ${text('faculty')}`, {}, { after: 80 });
+        if (text('year')) line(`A.Y. ${text('year')}`);
+      } else {
+        space(3, 16);
+        line((text('reportType') || 'Industry Practice Project').toUpperCase(), { b: true, sz: pt(0) });
+        line('REPORT', { b: true, sz: pt(-2) });
+        space(2, 14);
+        line(`Topic: ${text('title')}`, { b: true, sz: pt(-3) });
+        if (text('tagline')) line(text('tagline'), { i: true, sz: pt(-7) });
+        space(1, 12);
+        const group = text('className') + (text('year') ? ` (AY ${text('year')})` : '');
+        if (group.trim()) line(group.trim());
+        if (text('group')) line(`Group No. ${text('group')}`);
+        if (text('faculty')) line(`Under the guidance of ${text('faculty')}`);
+        space(2, 12);
+        if (members.length) {
+          line('Group Details:', { b: true }, { after: 60 });
+          grid(rows(false), { widths: [2495, 6899], jc: 'center', fill: tableFill, height, centre: true });
+        }
+        space(3, 12);
+        line('Department of Artificial Intelligence & Data Science', { b: true, sz: pt(-7) });
+        line('Thakur College of Engineering and Technology (TCET)');
+        line('University of Mumbai');
+        if (text('year')) line(`Academic Year ${text('year')}`, { b: true, sz: pt(-7) });
+      }
+
+      // --- contents page ---
+      const list = (d.sections || []).filter(hasContent).map((s, i) => ({ ...s, name: (s.name || '').trim() || `Section ${i + 1}`, ref: `_sec${i + 1}` }));
+      const heading1 = { b: true, sz: headSize * 2 };
+      if (d.contents !== false && list.length) {
+        line(pbl ? 'Table of Contents' : 'INDEX', heading1, { jc: 'left', after: 160, newPage: true });
+        const pageRef = (ref) => `<w:fldSimple w:instr=" PAGEREF ${ref} \\h ">${run(pageOf[ref] || '')}</w:fldSimple>`;
+        grid([['Sr. No.', 'Content', 'Pg. No.'].map((t) => run(t, { b: true })), ...list.map((s, i) => [run(`${i + 1}`), run(s.name), pageRef(s.ref)])],
+          { widths: [1700, textWidth - 3400, 1700], jc: 'center', fill: tableFill, height: Math.min(1000, Math.floor(12000 / (list.length + 1))) });
+      }
+
+      // --- sections ---
+      list.forEach((s, i) => {
+        const label = d.numbered ? `${i + 1}. ${s.name.replace(/^\d+[.)]\s*/, '').toUpperCase()}` : s.name;
+        const newPage = i === 0 || !!d.newPages;
+        if (newPage) before = 0;
+        add(`<w:bookmarkStart w:id="${i + 1}" w:name="${s.ref}"/>${run(label, heading1)}<w:bookmarkEnd w:id="${i + 1}"/>`,
+          { jc: 'left', keepNext: true, newPage, before: newPage ? 0 : 320, after: 120, outline: 0 });
+        let sub = 0;
+        rich(s.text, s.images || [], d.numbered ? () => `${i + 1}.${++sub}` : undefined);
+        codeFiles(s.files, (f) => { if ((f.name || '').trim()) add(run(f.name.trim(), { b: true }), { jc: 'left', keepNext: true, after: 40 }); });
+        before = 0;
+      });
+    }
+
+    // ---------- practical ----------
+    function practicalBody() {
+      // --- title ---
+      const no = String(d.expNo || '').trim().replace(/^\d$/, '0$&');
+      const title = { b: true, u: true, sz: titleSize * 2 };
+      const centred = { jc: 'center', keepNext: true };
+      blank({ jc: 'center', markSize: 16 });
+      if (filled(d.expType)) {
+        add(run(`Experiment ${no} – ${d.expType.trim()}`, title), centred);
+        blank(centred);
+        add(run(`Title: ${(d.title || '').trim()}`, title), centred);
+      } else add(run(`Experiment ${no} – ${(d.title || '').trim()}`, title), centred);
+      gap();
+
+      if (filled(d.aim)) { add(run('Aim:', { ...head, u: true }) + run(' ') + inline(linesOf(d.aim).map((l) => l.trim()).join(' '))); gap(); }
+
+      if (filled(d.objective)) section('Learning Objective:', () => {
+        const l = linesOf(d.objective);
+        if (l.length === 1) add(inline(unmark(l[0]))); else l.forEach((x) => bullet(unmark(x)));
+      });
+      if (filled(d.tools)) section('Tools:', () => rich(d.tools));
+      if (filled(d.theory) || (d.theoryImages || []).length) section('Theory:', () => rich(d.theory, d.theoryImages || []));
+      if (filled(d.applications)) section('Applications:', () => rich(d.applications));
+      if (filled(d.procedure)) section('Procedure:', () => {
+        const num = newList();
+        linesOf(d.procedure).forEach((l) => add(inline(unmark(l)), { num }));
+      });
+
+      if ((d.files || []).some((f) => (f.code || '').trim())) {
+        heading((d.codeLabel || 'Code') + ':');
+        codeFiles(d.files, (f, i, count) => {
+          const name = (f.name || '').trim();
+          if (name || count > 1) add(run(`${i + 1}. ${name}`.trim(), head), { jc: 'left', keepNext: true });
+        });
+      }
+
+      if ((d.images || []).length) section('Output:', () => placeImages(d.images));
+      if (filled(d.result)) section('Result and Discussion:', () => linesOf(d.result).forEach((l) => bullet(unmark(l))));
+
+      const outcomes = (label, intro, code, text) => section(label, () => {
+        add(run(intro), { keepNext: true });
+        linesOf(text).forEach((l, i) => add(run(`${code} ${+no || no}.${i + 1}:`, { b: true }) + run(' ') + inline(unlabel(l)), { num: 1 }));
+      });
+      if (filled(d.lo)) outcomes('Learning Outcomes:', 'The student should have the ability to:', 'LO', d.lo);
+      if (filled(d.co)) outcomes('Course Outcomes:', 'Upon completion of the experiment, students will be able to:', 'CO', d.co);
+
+      // --- conclusion: ruled lines for handwriting ---
+      const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
+      const ruled = { line: 360, keepNext: true };
+      heading('Conclusion:', '', { line: 360 });
+      blank(ruled);
+      blank({ ...ruled, border: `<w:pBdr>${rule('top')}${rule('bottom')}</w:pBdr>` });
+      const ruleCount = Math.min(20, Math.max(3, +d.lines || 4));
+      for (let i = 2; i < ruleCount; i++) blank({ ...ruled, border: `<w:pBdr>${rule('bottom')}${rule('between')}</w:pBdr>` });
+      blocks[blocks.length - 1].keepNext = false;
+      gap();
+
+      if (filled(d.viva)) {
+        heading('Viva Questions:');
+        linesOf(d.viva).forEach((l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: 276 }));
+        gap();
+      }
+
+      heading('For Faculty Use:', '', { jc: '' });
+      blank({ jc: '', markSize: 16, keepNext: true });
+      // keepNext in the first row stops the table splitting across two pages
+      blocks.push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc'));
+      blank();
+    }
+  }
+
+  // Body text takes its size from the Normal style, so it is changed there.
+  const stylesXml = (xml, size) => xml.replace(/(<w:style [^>]*w:styleId="Normal"[\s\S]*?<w:sz w:val=")\d+/, (_, start) => start + size * 2);
+
+  // Reports use the same banner and watermark as practicals, at the sizes in the sample report.
+  function headerXml(d, tpl) {
+    const xml = tpl.text['word/header.xml'];
+    if (kindOf(d) === 'practical') return xml;
+    return xml.replace(/<wp:positionH[\s\S]*?<\/wp:positionV>/, '<wp:positionH relativeFrom="column"><wp:posOffset>-445135</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>160020</wp:posOffset></wp:positionV>')
+      .replace(/(<(?:wp:extent|a:ext)) cx="\d+" cy="\d+"/g, '$1 cx="6968490" cy="873125"')
+      .replace(/width:[\d.]+pt;height:[\d.]+pt/, 'width:274.75pt;height:307.95pt');
+  }
+
+  function footerXml(d, tpl) {
+    const xml = tpl.text['word/footer.xml'];
+    if (kindOf(d) === 'practical') return xml;
+    const g = PAGES.report;
+    const small = (t) => `<w:r><w:rPr><w:color w:val="464646"/><w:sz w:val="16"/></w:rPr>${t}</w:r>`;
+    return xml.replace(/<w:p [\s\S]*<\/w:p>/, '<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="3" w:color="A6A6A6"/></w:pBdr>' +
+      `<w:tabs><w:tab w:val="right" w:pos="${g.w - g.left - g.right}"/></w:tabs><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:sz w:val="16"/></w:rPr></w:pPr>` +
+      small(`<w:t xml:space="preserve">${esc(FOOTER)}</w:t>`) + small('<w:tab/><w:t xml:space="preserve">Page </w:t>') +
+      small('<w:fldChar w:fldCharType="begin"/>') + small('<w:instrText xml:space="preserve"> PAGE </w:instrText>') + small('<w:fldChar w:fldCharType="separate"/>') +
+      small('<w:t>1</w:t>') + small('<w:fldChar w:fldCharType="end"/>') + '</w:p>');
+  }
+
+  function numberingXml(lists) {
+    const lvl = (i, fmt, text, left, font) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/>` +
+      `<w:pPr><w:ind w:left="${left}" w:hanging="360"/></w:pPr>${font ? `<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}" w:hint="default"/><w:sz w:val="20"/></w:rPr>` : ''}</w:lvl>`;
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>' + lvl(0, 'bullet', '\uF0B7', 720, 'Symbol') + lvl(1, 'bullet', 'o', 1440, 'Courier New') + '</w:abstractNum>' +
+      '<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>' + lvl(0, 'decimal', '%1.', 720) + '</w:abstractNum>' +
+      '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>' +
+      lists.map((start, i) => `<w:num w:numId="${i + 2}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="${start}"/></w:lvlOverride></w:num>`).join('') +
+      '</w:numbering>';
+  }
+
+  // ---------- zip (stored, no compression: the pictures are already compressed) ----------
+
+  const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function zip(entries) {
+    const enc = new TextEncoder();
+    const parts = [], central = [];
+    let offset = 0, centralSize = 0;
+    const header = (size, fill) => { const v = new DataView(new ArrayBuffer(size)); fill(v); return new Uint8Array(v.buffer); };
+    for (const [path, data] of entries) {
+      const name = enc.encode(path);
+      const bytes = typeof data === 'string' ? enc.encode(data) : data;
+      const crc = crc32(bytes);
+      const common = (v, at) => { // version .. name length
+        v.setUint16(at, 20, true); v.setUint16(at + 2, 0x0800, true); v.setUint16(at + 4, 0, true);
+        v.setUint16(at + 6, 0, true); v.setUint16(at + 8, 0x21, true);
+        v.setUint32(at + 10, crc, true); v.setUint32(at + 14, bytes.length, true); v.setUint32(at + 18, bytes.length, true);
+        v.setUint16(at + 22, name.length, true);
+      };
+      parts.push(header(30, (v) => { v.setUint32(0, 0x04034B50, true); common(v, 4); }), name, bytes);
+      const at = offset;
+      central.push(header(46, (v) => { v.setUint32(0, 0x02014B50, true); v.setUint16(4, 20, true); common(v, 6); v.setUint32(42, at, true); }), name);
+      offset += 30 + name.length + bytes.length;
+      centralSize += 46 + name.length;
+    }
+    const n = entries.length;
+    const end = header(22, (v) => {
+      v.setUint32(0, 0x06054B50, true); v.setUint16(8, n, true); v.setUint16(10, n, true);
+      v.setUint32(12, centralSize, true); v.setUint32(16, offset, true);
+    });
+    const all = [...parts, ...central, end];
+    const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
+    let pos = 0;
+    for (const p of all) { out.set(p, pos); pos += p.length; }
+    return out;
+  }
+
+  // ---------- package ----------
+
+  function buildDocx(d, tpl, pageOf) {
+    const { xml, images, lists } = buildDocument(d, tpl, pageOf);
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const WML = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
+    const decl = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    const parts = ['styles', 'numbering', 'settings', 'webSettings', 'fontTable', 'footnotes', 'endnotes'];
+    // A picture is either the user's own or a part the template already has (the logo on a cover).
+    const media = (img, i) => (img.part ? img.part.replace('word/', '') : `media/output${i + 1}.${img.mime === 'image/png' ? 'png' : 'jpeg'}`);
+    const rel = (id, type, target) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`;
+    const override = (part, type) => `<Override PartName="/word/${part}.xml" ContentType="${type}+xml"/>`;
+
+    const entries = [
+      ['[Content_Types].xml', decl + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+        '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="jpg" ContentType="image/jpeg"/>' +
+        override('document', `${WML}.document.main`) + parts.map((p) => override(p, `${WML}.${p}`)).join('') +
+        override('header', `${WML}.header`) + override('footer', `${WML}.footer`) +
+        override('theme/theme1', 'application/vnd.openxmlformats-officedocument.theme') + '</Types>'],
+      ['_rels/.rels', decl + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + rel('rId1', 'officeDocument', 'word/document.xml') + '</Relationships>'],
+      ['word/document.xml', xml],
+      ['word/_rels/document.xml.rels', decl + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        parts.map((p, i) => rel(`rIdPart${i}`, p, `${p}.xml`)).join('') +
+        rel('rIdTheme', 'theme', 'theme/theme1.xml') + rel('rIdHeader', 'header', 'header.xml') + rel('rIdFooter', 'footer', 'footer.xml') +
+        images.map((img, i) => rel(`rIdImg${i + 1}`, 'image', media(img, i))).join('') + '</Relationships>'],
+      ['word/numbering.xml', numberingXml(lists)],
+      ...Object.entries({ ...tpl.text, 'word/header.xml': headerXml(d, tpl), 'word/footer.xml': footerXml(d, tpl), 'word/styles.xml': stylesXml(tpl.text['word/styles.xml'], sizesOf(d).textSize) }),
+      ...Object.entries(tpl.binary).map(([p, b64]) => [p, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]),
+      ...images.map((img, i) => [`word/${media(img, i)}`, img.bytes]).filter(([, bytes]) => bytes),
+    ];
+    return zip(entries);
+  }
+
+  const api = { buildDocx, buildDocument, headerXml, effectiveSize, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
+})(this);

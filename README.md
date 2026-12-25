@@ -1,0 +1,33 @@
+# TCET Practical Generator
+
+Makes practicals and project reports in the TCET format, as Word or PDF. Runs entirely in the browser, on a laptop or a phone. Nothing you type is uploaded; it is saved in the browser you use.
+
+## Use it
+
+- **Laptop:** double-click `index.html`, or open the website.
+- **Phone:** open the website. To keep it like an app, choose *Add to Home screen* in the browser menu. After the first visit it also opens without internet.
+
+## Put it on GitHub Pages
+
+1. Create a new **public** repository on GitHub.
+2. Upload these: `index.html`, `sw.js`, `manifest.webmanifest`, `.nojekyll`, and the `app` and `icons` folders. **Do not upload `reference`**: it holds sample reports with names and roll numbers.
+3. In the repository open **Settings → Pages**. Under *Branch* choose `main` and `/ (root)`, then **Save**.
+4. After a minute or two the address appears on the same page: `https://<your-username>.github.io/<repository>/`
+
+To update the website later, upload the changed files again. The new version appears the next time the page is opened.
+
+## Writing in the text boxes
+
+| Type | Get |
+|---|---|
+| `## Name` | sub-heading |
+| `- text` | bullet |
+| `1. text` | numbered list |
+| `**text**`, `*text*` | bold, italic |
+| `\| a \| b \|` | table |
+| `[image 1]` | where picture 1 goes |
+
+## Files
+
+- `app/template.js`: the college header, watermark and marks table, taken from a finished practical by `tools/make_template.py`.
+- `app/fonts.js`: Tinos, a free font with the same letter widths as Times New Roman, packed by `tools/make_fonts.py`. Licence in `app/fonts-license.txt`.

@@ -1,0 +1,175 @@
+// Splits one pasted block of text into sections by looking for their headings.
+(function (root) {
+  'use strict';
+
+  const HEADINGS = [
+    ['aim', /^aim$/i],
+    ['title', /^title$/i],
+    ['lo', /^learning outcomes?$/i],
+    ['co', /^course outcomes?$/i],
+    ['objective', /^(learning )?objectives?$/i],
+    ['tools', /^(tools( used| required)?|software( used| required| requirements?)?|requirements|tools (and|&) technologies)$/i],
+    ['theory', /^theory$/i],
+    ['applications', /^applications?$/i],
+    ['procedure', /^(procedure|steps|algorithm)$/i],
+    ['code', /^(code|commands?|program|source code)$/i],
+    ['output', /^outputs?$/i],
+    ['result', /^results?( (and|&) discussions?)?$/i],
+    ['conclusion', /^conclusions?$/i],
+    ['viva', /^viva([- ]voce)?( questions?)?$/i],
+    ['faculty', /^for faculty use$/i],
+  ];
+  // Only these may carry their text on the heading line ("Aim: To develop ...").
+  const SAME_LINE = new Set(['aim', 'title', 'objective', 'tools', 'lo', 'co']);
+  const INTRO = /(ability to|able to)\s*:?\s*\**$/i;
+  const FENCE = /^\s*(```|~~~)/;
+
+  const plain = (l) => l.trim().replace(/^#{1,6}\s*/, '').replace(/\*\*|__/g, '').trim();
+
+  function headingOf(line) {
+    const [, name, colon, rest] = plain(line).replace(/^\d+[.)]\s+/, '').match(/^([^:]*)(:?)\s*(.*)$/);
+    const hit = HEADINGS.find(([, re]) => re.test(name.trim()));
+    if (!hit || (rest && !SAME_LINE.has(hit[0]))) return null;
+    // A bare lowercase word such as "output" is far more likely to be content than a heading.
+    if (!colon && !/^\s*(#|\*\*)/.test(line) && !/^[A-Z]/.test(plain(line).replace(/^\d+[.)]\s+/, ''))) return null;
+    return { key: hit[0], label: name.trim(), rest };
+  }
+
+  const fileName = (l) => plain(l).replace(/^\d+[.)]\s*/, '').replace(/`/g, '').replace(/:$/, '').trim();
+
+  function parseFiles(lines) {
+    const files = [];
+    if (lines.some((l) => FENCE.test(l))) {
+      let name = '', code = null;
+      for (const l of lines) {
+        if (FENCE.test(l)) {
+          if (code) { files.push({ name, code: code.join('\n') }); name = ''; code = null; } else code = [];
+        } else if (code) code.push(l);
+        else if (l.trim()) name = fileName(l);
+      }
+      if (code) files.push({ name, code: code.join('\n') });
+    } else {
+      let cur = null;
+      for (const l of lines) {
+        // "1. index.html", "**2. app/models/student.rb**", "4. Rakefile"
+        if (/^\s*(#+\s*)?(\*\*)?\s*\d+[.)]\s+(\S+\.\w{1,8}|[A-Z]\w*file)\s*:?\s*(\*\*)?\s*:?\s*$/.test(l)) files.push(cur = { name: fileName(l), code: '' });
+        else {
+          if (!cur) { if (!l.trim()) continue; files.push(cur = { name: '', code: '' }); }
+          cur.code += (cur.code ? '\n' : '') + l;
+        }
+      }
+    }
+    return files.map((f) => ({ name: f.name, code: f.code.replace(/^(\s*\n)+|\s+$/g, '') })).filter((f) => f.code);
+  }
+
+  function parsePractical(text) {
+    const out = {};
+    const body = {};
+    let key = null, fenced = false;
+    for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+      if (FENCE.test(line)) fenced = !fenced;
+      else if (!fenced) {
+        const exp = !key && plain(line).match(/^experiment\s*(?:no\.?\s*)?[-–—:.]?\s*(\d+)\s*[-–—:.]?\s*(.*)$/i);
+        if (exp) { out.expNo = exp[1]; if (exp[2]) out.title = exp[2]; continue; }
+        const h = headingOf(line);
+        if (h) {
+          if (h.key === 'title') { if (out.title) out.expType = out.title; out.title = h.rest; key = null; continue; }
+          key = h.key;
+          body[key] = [];
+          if (key === 'code') out.codeLabel = /^command/i.test(h.label) ? 'Command' : 'Code';
+          if (h.rest && !INTRO.test(h.rest)) body[key].push(h.rest);
+          continue;
+        }
+      }
+      if (key && !((key === 'lo' || key === 'co') && INTRO.test(line)) && !/^\s*(---+|\*\*\*+)\s*$/.test(line)) body[key].push(line);
+    }
+    for (const k of ['aim', 'objective', 'tools', 'theory', 'applications', 'procedure', 'result', 'lo', 'co', 'viva']) {
+      const t = (body[k] || []).join('\n').trim();
+      if (t) out[k] = t;
+    }
+    const files = parseFiles(body.code || []);
+    if (files.length) out.files = files; else delete out.codeLabel;
+    return out;
+  }
+
+  // ---------- reports ----------
+  const AND = '(?: ?(?:and|&|/) ?)';
+  const REPORT = new RegExp('^(' + [
+    'abstract(ion)?', 'introduction', '(theoretical )?background', 'literature (review|survey)', '(problem statement|objectives?)(' + AND + 'objectives?)?', 'scope',
+    '(project |system )?(description|overview)(' + AND + 'methodology)?', '(proposed )?(methodology|system|solution)', '(system )?(design|architecture)(' + AND + '(design|architecture|implementation))?',
+    'implementation', '(technolog(y|ies)|tools)( used| stack)?(' + AND + 'technologies)?', '(requirements?|requirement analysis)', 'work(ing)? ?flow', 'testing',
+    'results?(' + AND + '(discussions?|analysis))?', 'discussions?', 'conclusions?(' + AND + 'future (scope|work))?', 'future (scope|work|enhancements?)', 'references?', 'bibliography',
+    'annexures?( ?\\(.*\\))?', 'appendi(x|ces)( ?\\(.*\\))?', 'acknowledge?ments?',
+  ].join('|') + ')$', 'i');
+  const CONTENTS = /^(table of contents|contents|index)$/i;
+  const CODE_SECTION = /^(annexure|appendi|(source )?code\b)/i;
+
+  function parseReport(text) {
+    const out = { members: [], sections: [] };
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const levels = {};
+    let fenced = false;
+    const level = (l) => (l.match(/^\s*(#{1,6})\s+\S/) || ['', ''])[1].length;
+    for (const l of lines) { if (FENCE.test(l)) fenced = !fenced; else if (!fenced && level(l)) levels[level(l)] = (levels[level(l)] || 0) + 1; }
+    const used = Object.keys(levels).map(Number);
+    const main = used.length ? used.find((n) => levels[n] > 1) || used[0] : 0; // the "#" level that marks sections
+
+    const bare = (l) => plain(l).replace(/^\d+[.)]?\s+/, '').replace(/\s*:$/, '').trim();
+    const nice = (t) => (t === t.toUpperCase() ? t.toLowerCase().replace(/(^|[\s(/-])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/ (And|Of|The|For|In|To|Using) /g, (m) => m.toLowerCase()) : t);
+    function isSection(l) {
+      const name = bare(l);
+      if (!name) return false;
+      if (CONTENTS.test(name)) return true;
+      if (main) return level(l) === main;
+      return (REPORT.test(name) && /^[A-Z]/.test(name)) || /^\s*\**\d+[.)]\s+[A-Z][A-Z0-9 &(),\/-]{3,}\**\s*:?\s*$/.test(l);
+    }
+
+    let cur = null, skip = false, titleNext = false;
+    fenced = false;
+    for (const line of lines) {
+      if (FENCE.test(line)) fenced = !fenced;
+      else if (!fenced) {
+        if (isSection(line)) {
+          const name = bare(line);
+          skip = CONTENTS.test(name);
+          cur = skip ? null : { name: nice(name), lines: [] };
+          if (cur) out.sections.push(cur);
+          continue;
+        }
+        if (skip) continue;
+        if (!cur) { about(plain(line), level(line)); continue; }
+        if (/^\s*(---+|\*\*\*+|page \d+)\s*$/i.test(line)) continue;
+        const whole = line.match(/^\s*\*\*([^*]{2,80}[^*.:])\*\*\s*$/); // a line that is all bold is a sub-heading
+        if (whole) { cur.lines.push(`## ${whole[1]}`); continue; }
+      }
+      if (cur) cur.lines.push(line);
+    }
+
+    // what comes before the first section: cover page details
+    function about(l, hash) {
+      if (!l) return;
+      let m;
+      if (titleNext) { out.title = l; titleNext = false; return; }
+      if (/(?:topic|title)\s*[:–-]+$/i.test(l)) titleNext = true; // the title is on the line below
+      if (/^\(?SDG\b/i.test(l)) out.tagline = l;
+      if ((m = l.match(/^(?:project\s+)?(?:topic|title)\s*[:–-]+\s*([^:–\s-].*)$/i))) out.title = m[1];
+      else if ((m = l.match(/^\|?\s*(\d{1,3})\s*(?:[|.):,–-]\s*|\s+)([A-Za-z][A-Za-z .']+?)\s*\|?\s*\|?$/))) out.members.push({ roll: m[1], name: m[2] });
+      else if ((m = l.match(/(?:faculty|guide|guidance of|guided by)\s*[:–-]*\s*(?:faculty\s*[:–-]*\s*)?([A-Z].+)$/i))) out.faculty = m[1];
+      else if ((m = l.match(/group\s*(?:no\.?|number)?\s*[:–-]*\s*(\d+)/i))) out.group = m[1];
+      else if ((m = l.match(/^(?:class|division)\s*[:–-]+\s*(.+)$/i) || l.match(/^((?:FE|SE|TE|BE|TT)\b.*)$/))) out.className = m[1].replace(/\s*\(.*\)$/, '');
+      else if (hash && !out.title) out.title = l;
+      if ((m = l.match(/(20\d\d)\s*[-–]\s*((?:20)?\d\d)\b/))) out.year = `${m[1]}-${m[2]}`;
+    }
+
+    out.sections = out.sections.map(({ name, lines: ls }) => {
+      const s = { name, text: ls.join('\n').replace(/\n(\s*\n)+/g, '\n\n').trim() };
+      if (CODE_SECTION.test(name) && s.text) { const files = parseFiles(ls); if (files.some((f) => f.name)) { s.files = files; s.text = ''; } }
+      return s;
+    }).filter((s) => s.text || s.files);
+    if (!out.members.length) delete out.members;
+    return out;
+  }
+
+  const api = { parsePractical, parseReport };
+  if (typeof module !== 'undefined') module.exports = api; else root.Parse = api;
+})(this);
