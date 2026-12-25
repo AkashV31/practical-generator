@@ -29,9 +29,9 @@
   // ---------- new practicals and reports ----------
   // They start with the subject, team, headings and text sizes of the one that was open.
   const createPractical = (from = {}) => ({
-    id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
+    id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), beside: isReport(from) || Docx.besideOf(from), below: [...(from.below || [])], subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
     files: [{ name: '', code: '' }], images: [], theoryImages: [], stripBlank: true, clearWhite: false, lines: 4,
-    lineSpace: Docx.lineSpaceOf(from), order: from.order && [...from.order], hidden: [...(from.hidden || [])], extra: (from.extra || []).map((s) => ({ ...section(s.name), id: s.id })), // the same headings, empty
+    lineSpace: Docx.lineSpaceOf(from), order: from.order && [...from.order], hidden: [...(from.hidden || [])], extra: (from.extra || []).map((s) => ({ ...section(s.name), id: s.id, below: s.below })), // the same headings, empty
   });
 
   const LAYOUTS = {
@@ -53,7 +53,7 @@
     return { layout, reportType, numbered, newPages, sections: sections.map(section), ...Docx.defaultSizes({ kind: 'report', layout }) };
   };
   function createReport(from = {}) {
-    const r = { id: newId(), kind: 'report', updated: Date.now(), compact: Docx.isCompact(from), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
+    const r = { id: newId(), kind: 'report', updated: Date.now(), compact: Docx.isCompact(from), beside: isReport(from) && Docx.besideOf(from), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
     for (const k of ['className', 'group', 'faculty', 'year']) r[k] = from[k] || '';
     r.members = (from.members || [{ roll: '', name: '' }]).map((m) => ({ ...m }));
     return r;
@@ -204,15 +204,47 @@
     $('#list').replaceChildren(...all.filter((p) => isReport(p) === isReport(cur)).map((p) => {
       const li = document.createElement('li');
       li.className = p === cur ? 'on' : '';
-      li.innerHTML = '<button class="open"><b></b><span></span></button><button class="x">Delete</button>';
+      li.innerHTML = '<button class="open"><b></b><span></span></button><button class="x del">Delete</button>';
       [$('b', li).textContent, $('span', li).textContent] = labels(p);
       $('.open', li).onclick = async () => { if (timer) await save(); show(p); menu(false); };
       $('.x', li).onclick = () => remove(p);
+      $('.x', li).setAttribute('aria-label', `Delete ${labels(p)[0]}`);
       return li;
     }));
+    renderOutline();
     const n = +cur.expNo || cur.expNo || 7;
     $('.lo').textContent = `LO ${n}.1`;
     $('.co').textContent = `CO ${n}.1`;
+  }
+
+  // The headings of the open document, each a jump to its place. A hollow dot means it is empty and will be left out.
+  function renderOutline() {
+    const list = isReport(cur)
+      ? [['Cover page', $('.cover'), !!cur.title.trim()], ['Team members', $('#members').closest('section'), cur.members.some((m) => m.name.trim())],
+        ...cur.sections.map((s, i) => [s.name.trim() || 'No name yet', () => $(`#sections > [data-s="${i}"]`), Docx.hasContent(s)])]
+      : Docx.orderOf(cur).filter((k) => !Docx.isRemoved(cur, k)).map((k) => {
+        const own = ownPart(k);
+        const full = own ? Docx.hasContent(own) : k === 'conclusion' || k === 'faculty' || (k === 'code' ? cur.files.some((f) => f.code.trim()) : !!(cur[k] || '').trim() || Docx.picturesOf(cur, k).length > 0);
+        return [own ? own.name.trim() || 'No name yet' : headingOf(collegePart(k)), () => collegeOrOwn(k), full];
+      });
+    const box = $('#outline ul'), key = JSON.stringify(list.map(([name, , full]) => [name, full]));
+    if (box.dataset.key === key) return; // typing changes nothing here most of the time
+    box.dataset.key = key;
+    box.replaceChildren(...list.map(([name, place, full]) => {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.className = full ? 'full' : '';
+      b.textContent = name;
+      if (!full) b.title = 'Empty, so it is left out';
+      b.onclick = () => {
+        const el = typeof place === 'function' ? place() : place;
+        menu(false);
+        backToEditing();
+        el.scrollIntoView();
+        if (WIDE.matches) $('textarea, input:not([type=checkbox]):not([type=file])', el)?.focus({ preventScroll: true });
+      };
+      li.append(b);
+      return li;
+    }));
   }
 
   async function remove(p) {
@@ -244,10 +276,10 @@
   function show(p) {
     if (p !== cur) finishTyping();
     cur = p;
-    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p) }); // fills in what older drafts do not have
+    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p), beside: Docx.besideOf(p) }); // fills in what older drafts do not have
     const report = isReport(p);
     if (!report) {
-      p.extra ||= []; p.hidden ||= []; p.pics ||= {};
+      p.extra ||= []; p.hidden ||= []; p.below ||= []; p.pics ||= {};
       for (const key of OTHER_PICTURES) p.pics[key] ||= [];
     }
     $('#kindPractical').setAttribute('aria-pressed', !report);
@@ -261,6 +293,9 @@
       grow(el);
     });
     $('#newPages').hidden = p.compact;
+    $('#besideBox').hidden = !p.compact;
+    document.body.classList.toggle('beside', p.compact && p.beside);
+    $$('#sheet > section .below input').forEach((el) => { el.checked = !(p.below || []).includes(el.closest('[data-s]').dataset.s); });
     if (report) {
       $('#taglineLabel').textContent = LAYOUTS[p.layout].tagline;
       $('[data-k=tagline]').placeholder = LAYOUTS[p.layout].hint;
@@ -653,6 +688,15 @@
   let active = null; // the section last typed in; pasted pictures go there
 
   // One section with a name, text, pictures and code: in a report, or the user's own heading in a practical.
+  const belowBox = (on, change) => {
+    const el = document.createElement('label');
+    el.className = 'check below';
+    el.innerHTML = '<input type="checkbox"> Start beside this heading';
+    $('input', el).checked = on;
+    $('input', el).onchange = (e) => { change(!e.target.checked); changed(); };
+    return el;
+  };
+
   function partElement(s, move, remove) {
     const el = document.createElement('div');
     el.className = 'part';
@@ -662,6 +706,7 @@
     const name = $('.name', el), text = $('.text', el), thumbs = $('.thumbs', el), files = $('.files', el);
     const [pick, load] = $$('input[type=file]', el);
     name.value = s.name; text.value = s.text;
+    $('header', el).after(belowBox(!s.below, (below) => { s.below = below; }));
     addTools(text);
     addGrip(el, () => name.value.trim() || 'this section');
     name.oninput = () => { s.name = name.value; changed(); };
@@ -878,11 +923,16 @@
     box.dataset.pics = key;
     $(`#sheet [data-k=${key}]`).after(box);
   }
-  $$('#sheet > [data-s]').forEach((el) => { addRemove(el); addGrip(el, () => headingOf(el)); });
+  $$('#sheet > [data-s]').forEach((el) => {
+    const key = el.dataset.s;
+    if (!['aim', 'output', 'faculty'].includes(key)) $('h2', el).after(belowBox(true, (below) => { cur.below = [...cur.below.filter((k) => k !== key), ...(below ? [key] : [])]; }));
+    addRemove(el);
+    addGrip(el, () => headingOf(el));
+  });
   $$('[data-k]').forEach((el) => el.addEventListener('input', () => {
     if (el.dataset.k === 'layout') { changeLayout(el.value); show(cur); changed(); return; }
     cur[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
-    if (el.dataset.k === 'compact') show(cur);
+    if (el.dataset.k === 'compact' || el.dataset.k === 'beside') show(cur);
     if (el.dataset.k === 'conclusion') renderLineSpace();
     grow(el);
     changed();
@@ -943,9 +993,18 @@
       sheet.classList.remove('dropping');
       const part = e.target.closest?.('.part');
       if (part) part.dispatchEvent(new Event('focusin'));
-      takePictures([...e.dataTransfer.files].filter((f) => f.type.startsWith('image/')), part);
+      takeFiles([...e.dataTransfer.files], part);
     });
   });
+  const isText = (f) => /\.(txt|md|markdown)$/i.test(f.name);
+  function takeFiles(files, target) {
+    const pics = files.filter((f) => f.type.startsWith('image/')), texts = files.filter(isText);
+    if (texts.length) importFiles(texts);
+    if (pics.length) takePictures(pics, target);
+  }
+  // Beside the sheet the browser would open the file and leave the app.
+  document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener('drop', (e) => { if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); if (!$('dialog[open]')) takeFiles([...e.dataTransfer.files]); } });
 
   // ---------- phone: the list and the text sizes open on demand ----------
   function menu(open) {
@@ -956,6 +1015,7 @@
   $('#menu').onclick = () => menu(!document.body.classList.contains('menu'));
   $('#shade').onclick = () => menu(false);
   addEventListener('keydown', (e) => { if (e.key === 'Escape') menu(false); });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#textSizes') && WIDE.matches) $('#textSizes').open = false; });
   $('#options').onclick = () => { const open = $('#sizes').classList.toggle('open'); $('#options').setAttribute('aria-expanded', open); };
 
   // ---------- paste everything at once ----------
@@ -976,18 +1036,25 @@
     $('#paste').showModal();
     $('#pasteText').focus();
   };
+  const read = (text, p) => (isReport(p) ? Parse.parseReport(text) : Parse.parsePractical(text, (p.extra || []).map((s) => s.name)));
+  const foundIn = (parsed, report) => (report
+      ? [...Object.keys(COVER).filter((k) => parsed[k]).map((k) => COVER[k]), ...parsed.sections.map((s) => (s.files ? `${s.name} (${count(s.files.length)})` : s.name))]
+      : [...Object.keys(NAMES).filter((k) => parsed[k]).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k])), ...(parsed.extra || []).map((s) => s.name)]);
   $('#pasteText').oninput = (e) => {
     const report = isReport(cur);
-    parsed = report ? Parse.parseReport(e.target.value) : Parse.parsePractical(e.target.value, cur.extra.map((s) => s.name));
-    const found = report
-      ? [...Object.keys(COVER).filter((k) => parsed[k]).map((k) => COVER[k]), ...parsed.sections.map((s) => (s.files ? `${s.name} (${count(s.files.length)})` : s.name))]
-      : [...Object.keys(NAMES).filter((k) => parsed[k]).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k])), ...(parsed.extra || []).map((s) => s.name)];
+    parsed = read(e.target.value, cur);
+    const found = foundIn(parsed, report);
     const out = report ? [] : removedParts().filter((k) => parsed[k === 'code' ? 'files' : k]).map((k) => headingOf(collegePart(k)));
     $('#pasteOk').disabled = !found.length;
     $('#pasteFound').textContent = found.length ? `Found: ${found.join(', ')}${out.length ? `. Filled in but not printed, because you removed the heading: ${out.join(', ')}` : ''}` : e.target.value.trim() ? `No headings found. Put each heading, such as "${report ? 'Abstract' : 'Theory:'}", on its own line.` : '';
   };
   $('#paste').addEventListener('close', () => {
     if ($('#paste').returnValue !== 'ok') return;
+    fill(parsed);
+    show(cur);
+    changed('Filled in. Undo takes it back.');
+  });
+  function fill(parsed) { // into the open document
     if (isReport(cur)) {
       const { sections, ...cover } = parsed;
       Object.assign(cur, cover);
@@ -1012,9 +1079,55 @@
       }
       cur.order = order;
     }
-    show(cur);
-    changed();
-  });
+  }
+
+  // ---------- filling everything from text files ----------
+  async function textOf(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const wide = { '255,254': 'utf-16le', '254,255': 'utf-16be' }[bytes.slice(0, 2).join()]; // some versions of Notepad
+    let text;
+    try { text = new TextDecoder(wide || 'utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
+    return text.includes('\0') ? '' : text; // not a text file, whatever its name says
+  }
+  // Nothing written yet. A title and number may be there already.
+  const isBlank = (p) => (isReport(p) ? !p.sections.some(Docx.hasContent)
+    : !['aim', 'objective', 'tools', 'theory', 'applications', 'procedure', 'result', 'lo', 'co', 'conclusion', 'viva'].some((k) => (p[k] || '').trim())
+      && !(p.files || []).some((f) => (f.code || '').trim()) && !(p.extra || []).some(Docx.hasContent) && !Docx.PICTURE_PARTS.some((k) => Docx.picturesOf(p, k).length));
+  // The same practical or report, going by its number or title.
+  const isSame = (p, parsed) => (isReport(p) ? !!parsed.title && p.title.trim().toLowerCase() === parsed.title.trim().toLowerCase() : !!parsed.expNo && +p.expNo === +parsed.expNo);
+  const unnamed = (p) => !(isReport(p) ? p.title : p.expNo || '').trim();
+
+  // Each file fills the open document if that is empty or the same one, and otherwise gets a new one, so nothing is lost.
+  async function importFiles(files) {
+    const failed = [], filled = [];
+    let note = '';
+    for (const f of files) {
+      const text = await textOf(f).catch(() => ''), kind = Parse.kindOf(text) || cur.kind || 'practical';
+      const like = isReport(cur) === (kind === 'report') ? cur : all.find((p) => isReport(p) === (kind === 'report')) || create(kind);
+      let parsed = read(text, like);
+      const found = foundIn(parsed, kind === 'report');
+      if (!text || !found.length) { failed.push(f.name); continue; }
+      const fits = (p) => isReport(p) === (kind === 'report') && (isSame(p, parsed) || (isBlank(p) && (unnamed(p) || !(kind === 'report' ? parsed.title : parsed.expNo))));
+      if (timer) await save();
+      let p = fits(cur) ? cur : all.find((x) => isBlank(x) && fits(x));
+      const fresh = !p;
+      if (fresh) all.push(p = create(kind, like));
+      if (p !== cur) show(p);
+      parsed = read(text, cur); // again, now that its own headings are known
+      fill(parsed);
+      const out = kind === 'report' ? [] : removedParts().filter((k) => parsed[k === 'code' ? 'files' : k]);
+      note = `Filled ${found.length} parts from ${f.name}${fresh ? ` into a new ${kind}` : ''}. Undo takes it back.${out.length ? ` Not printed, because you removed the heading: ${out.map((k) => headingOf(collegePart(k))).join(', ')}.` : ''}`;
+      show(cur);
+      changed(note);
+      filled.push(f.name);
+    }
+    if (filled.length) { backToEditing(); scrollTo(0, 0); }
+    if (!failed.length) { if (filled.length > 1) changed(`Filled ${filled.length} documents, one for each file.`); return; }
+    if (timer) await save();
+    status(`Found no headings in ${failed.join(', ')}. Choose the .txt file from your AI chat, with headings such as "Theory:" on their own line.${filled.length ? ` ${note}` : ''}`);
+  }
+  $('#import').onclick = () => $('#importFile').click();
+  $('#importFile').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; await importFiles(files); };
 
   // ---------- preview ----------
   const WIDE = matchMedia('(min-width: 1180px)'); // room for the editor and the pages next to each other
@@ -1023,9 +1136,12 @@
   let drawing;
   let took = 0; // ms the last drawing needed
   let pageWidth = 816;
+  let counting;
+  const savedBy = new Map(); // document id -> pages saved, as last counted
   async function draw() { // resolves to true once the pages on screen are up to date
     clearTimeout(drawing);
-    const start = performance.now();
+    clearTimeout(counting);
+    const start = performance.now(), p = cur, at = cur.updated;
     try {
       const made = await Preview.render($('#pages'), cur, TEMPLATE);
       if (!made) return false;
@@ -1033,9 +1149,19 @@
       took = performance.now() - start;
       zoom();
       if (tab === 'both') follow();
-      const { picture, codeSize } = made.step;
-      const smaller = [picture && 'smaller pictures', codeSize && codeSize < Docx.sizesOf(cur).codeSize && `code at ${codeSize} pt`].filter(Boolean).join(' and ');
-      $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${smaller ? `, saving space with ${smaller}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`;
+      const { picture, codeSize, rules } = made.step;
+      const smaller = [picture && 'smaller pictures', codeSize && codeSize < Docx.sizesOf(cur).codeSize && `code at ${codeSize} pt`, rules && rules < 1.5 && 'closer ruled lines'].filter(Boolean).join(' and ');
+      const say = (saved) => { $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${saved > 0 ? ` instead of ${made.count + saved}` : ''}${smaller ? `, saving space with ${smaller}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`; };
+      say(p.compact ? savedBy.get(p.id) : 0);
+      // Once nothing changes for a moment, see how many pages there would be without "Fewer pages".
+      if (p.compact) counting = setTimeout(async () => {
+        if (p !== cur || at !== p.updated) return;
+        const plain = await Preview.count({ ...p, compact: false }, TEMPLATE).catch(() => 0);
+        if (p !== cur || at !== p.updated) return;
+        savedBy.set(p.id, plain - made.count);
+        say(plain - made.count);
+      }, 900);
+      else savedBy.delete(p.id);
       return true;
     } catch (e) {
       $('#pageCount').textContent = `Could not draw the preview: ${e.message}`;

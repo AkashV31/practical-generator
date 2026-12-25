@@ -18,7 +18,7 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 
 ## Advanced mode: headings and line spacing
 
-Tick **Advanced mode** beside **Fewer pages** (on a phone, under **Layout**) to see the controls below. Unticking it only hides them; the document stays as you made it.
+Turn on **Advanced mode** beside **Fewer pages** (on a phone, under **Layout**) to see the controls below. Turning it off only hides them; the document stays as you made it.
 
 **Edit** under a picture, or a click on it in the preview, opens a window to set its size, its side of the page and its place under any heading, to make it lighter so that it needs less ink, and to invert its colours for screenshots of dark terminals. With a mouse, pictures can also be dragged to another place on the pages, and resized by the dot at their corner. Pictures that fit next to each other share a row: two at 50%, three at 33% and so on, or drop one beside another on the page. Pictures go between lines of text; text does not flow around them.
 
@@ -30,9 +30,18 @@ Under **Conclusion**, set how many ruled lines are left for handwriting, and use
 
 Paste [ai-prompt.txt](ai-prompt.txt) into a new AI chat first. After that, ask for any practical or report in the same chat, copy the code block it answers with, and put it in the app with **Paste all**.
 
+**Import file** does the same with a `.txt` or `.md` file: ask the chat for a file, then choose it or drop it on the page. The app sees by itself whether it is a practical or a report. The file fills the open document if that is empty or has the same number or title. Otherwise it gets a new one, so nothing you wrote is replaced. Several files can be chosen at once.
+
 ## Fewer pages
 
-The **Fewer pages** box is ticked by default (on a phone, tap *Layout* to find it). It closes the gaps between sections, puts pictures side by side, and lets report sections follow each other. Pictures, code (down to 8 pt) and the marks table are made smaller only when that saves a page. Untick it for the roomier college look. A picture you set to full or half width keeps that size.
+**Fewer pages** is on by default (on a phone, tap *Layout* to find it). It always:
+
+- starts text on the same line as its heading, as in "Theory: A join combines…". Turn off **Text beside headings** to start it on the line below, or in Advanced mode untick **Start beside this heading** under a single heading. Tables, pictures and code always start below. Reports leave this off until you turn it on.
+- closes the gaps between headings, puts pictures side by side, and lets report sections follow each other.
+
+And only when it saves a page, no more than needed: smaller pictures, code down to 8 pt, a lower marks table, and ruled lines and headings closer together. Your text and heading sizes, and pictures you sized yourself, are never changed. The line above the preview says how many pages it saved and what was made smaller.
+
+Turn it off for the roomier college look.
 
 ## Put it on GitHub Pages
 

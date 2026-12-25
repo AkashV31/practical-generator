@@ -363,7 +363,7 @@
     await loadFonts();
     const { xml, images, lists, from } = Docx.buildDocument(d, tpl, {}, step);
     const pictures = await templateArt(d, tpl);
-    const urls = await Promise.all(images.map((img) => (img.part ? washed[img.part] : pictureUrl(img, d.clearWhite))));
+    const urls = await Promise.all(images.map((img) => pictureUrl(img, d.clearWhite)));
     const body = new DOMParser().parseFromString(xml, 'application/xml').documentElement.firstElementChild;
     const ctx = { textSize: Docx.sizesOf(d).textSize, lists, urls, images, count: {} };
     const size = kid(body.lastElementChild, 'pgSz'), margin = kid(body.lastElementChild, 'pgMar');
@@ -443,6 +443,7 @@
 
   // What the Word file needs to match the preview: page numbers for the contents page and the chosen step.
   const plan = async (d, tpl) => { const { refs, step } = await best(d, tpl); return { refs, step }; };
+  const count = async (d, tpl) => (await build(d, tpl, {})).pages.length; // without tightening anything
 
-  root.Preview = { render, plan, bytesOf, jpegOf: (img) => jpegs.get(img), bytesIn: (img) => shown.get(img) };
+  root.Preview = { render, plan, count, bytesOf, jpegOf: (img) => jpegs.get(img), bytesIn: (img) => shown.get(img) };
 })(this);

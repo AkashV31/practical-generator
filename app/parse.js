@@ -214,6 +214,19 @@
     return out;
   }
 
-  const api = { parsePractical, parseReport };
+  // Which of the two a text is, from the headings that only one of them has. Nothing if there are none.
+  function kindOf(text) {
+    let fenced = false, practical = 0, report = 0;
+    for (const l of unwrap(text, (x) => EXPERIMENT.test(plain(x)) || headingOf(x) || /^\s*#+\s+\S/.test(x))) {
+      if (FENCE.test(l)) fenced = !fenced;
+      if (fenced) continue;
+      const h = headingOf(l), name = plain(l).replace(/^\d+[.)]?\s+/, '').replace(/\s*:$/, '');
+      if (EXPERIMENT.test(plain(l)) || (h && ['aim', 'viva', 'lo', 'co', 'procedure', 'theory'].includes(h.key))) practical++;
+      if (/^(project )?topic\s*[:–-]/i.test(name) || /^(Abstract|Introduction|Literature|Project Description|Proposed|Methodology|Future Scope|References|Annexure|ABSTRACT|INTRODUCTION|LITERATURE|PROJECT DESCRIPTION|PROPOSED|METHODOLOGY|FUTURE SCOPE|REFERENCES|ANNEXURE)\b.{0,30}$/.test(name)) report++;
+    }
+    return practical || report ? (report > practical ? 'report' : 'practical') : null;
+  }
+
+  const api = { parsePractical, parseReport, kindOf };
   if (typeof module !== 'undefined') module.exports = api; else root.Parse = api;
 })(this);

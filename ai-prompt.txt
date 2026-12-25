@@ -5,6 +5,7 @@ HOW TO ANSWER
 - Inside that block never use ``` again. Put code between two lines of ~~~ instead.
 - Write nothing before or after the block.
 - If I ask for a change, send the complete content again, not only the changed part.
+- If I ask for a file, give the same content as a plain .txt file instead, without the ``` lines around it. One file for each practical or report.
 
 MARKS YOU CAN USE
 Paragraph: plain text, one line for each paragraph.

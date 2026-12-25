@@ -34,17 +34,19 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="app/style.css?v=bb327066">
+<link rel="stylesheet" href="app/style.css?v=7782ebf6">
 <link rel="stylesheet" href="app/preview.css?v=04c761dd">
 </head>
 <body>
 <aside class="side" id="side">
+  <div class="brand"><img src="icons/icon-192.png" alt="" width="34" height="34"><span><b>Practical Generator</b>TCET format</span></div>
   <div class="tabs kinds" role="group" aria-label="What to make">
     <button id="kindPractical" aria-pressed="true">Practicals</button>
     <button id="kindReport" aria-pressed="false">Reports</button>
   </div>
   <button id="new" class="btn wide">New practical</button>
   <ul id="list"></ul>
+  <nav id="outline" aria-labelledby="outlineTitle"><h2 id="outlineTitle">Headings</h2><ul></ul></nav>
 </aside>
 <div class="shade" id="shade" hidden></div>
 
@@ -58,23 +60,27 @@
     </div>
     <button id="options" class="btn phone" aria-controls="sizes" aria-expanded="false">Layout</button>
     <div class="actions">
-      <span id="status" role="status"></span>
       <button id="undo" class="btn icon" title="Undo (Ctrl + Z)" aria-label="Undo" disabled><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4 3 8l4 4M3.5 8H12a4.5 4.5 0 0 1 0 9H8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button id="redo" class="btn icon" title="Redo (Ctrl + Y)" aria-label="Redo" disabled><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m13 4 4 4-4 4M16.5 8H8a4.5 4.5 0 0 0 0 9h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <button id="openPaste" class="btn">Paste all</button>
-      <button id="pdf" class="btn primary">Save as PDF</button>
-      <button id="download" class="btn primary">Download Word</button>
+      <span id="status" role="status"></span>
+      <button id="import" class="btn" title="Fill everything from a text file made by an AI chat">Import<span class="long"> file</span></button>
+      <input type="file" id="importFile" accept=".txt,.md,.markdown,text/*" multiple hidden>
+      <button id="openPaste" class="btn" title="Fill everything from copied text">Paste<span class="long"> all</span></button>
+      <button id="pdf" class="btn primary"><span class="long">Save as </span>PDF</button>
+      <button id="download" class="btn primary"><span class="long">Download </span>Word</button>
     </div>
-    <div class="sizes" id="sizes" role="group" aria-label="Pages and text sizes">
-      <label class="fewer"><input type="checkbox" data-k="compact"> Fewer pages</label>
-      <label class="fewer" title="Edit pictures, add, move and remove headings, and change the space between the conclusion lines"><input type="checkbox" id="advanced"> Advanced mode</label>
-      <b>Text sizes (pt)</b>
+    <div class="sizes" id="sizes" role="group" aria-label="Layout">
+      <label class="switch" title="Closes gaps and puts pictures side by side. Pictures, code and the marks table shrink only when that saves a page."><input type="checkbox" data-k="compact"> Fewer pages</label>
+      <label class="switch" id="besideBox" title="Text starts on the same line as its heading. Turn this off to start it on the line below."><input type="checkbox" data-k="beside"> Text beside headings</label>
+      <label class="switch" title="Edit pictures, add, move and remove headings, and change the space between the conclusion lines"><input type="checkbox" id="advanced"> Advanced mode</label>
+      <details id="textSizes"><summary class="btn small">Text sizes</summary><div class="panel">
       <label>Title <input data-k="titleSize" type="number" inputmode="decimal" min="6" max="40" step="0.5"></label>
       <label>Headings <input data-k="headSize" type="number" inputmode="decimal" min="6" max="40" step="0.5"></label>
       <label data-for="report">Sub-headings <input data-k="subSize" type="number" inputmode="decimal" min="6" max="40" step="0.5"></label>
       <label>Text <input data-k="textSize" type="number" inputmode="decimal" min="6" max="40" step="0.5"></label>
       <label>Code <input data-k="codeSize" type="number" inputmode="decimal" min="6" max="40" step="0.5"></label>
-      <button id="resetSizes" class="x">Use college sizes</button>
+      <button id="resetSizes" class="btn small">Use college sizes</button>
+      </div></details>
     </div>
   </div>
 
@@ -202,10 +208,10 @@
 
 <script src="app/template.js?v=0f3e8a2a"></script>
 <script src="app/fonts.js?v=9303c55b"></script>
-<script src="app/docx.js?v=edf96132"></script>
-<script src="app/preview.js?v=69fe4d5d"></script>
+<script src="app/docx.js?v=d5b178f5"></script>
+<script src="app/preview.js?v=4bc9edf9"></script>
 <script src="app/pdf.js?v=e41e506c"></script>
-<script src="app/parse.js?v=ae5c0fbe"></script>
-<script src="app/app.js?v=954cb829"></script>
+<script src="app/parse.js?v=ce67bb79"></script>
+<script src="app/app.js?v=ee96c4ca"></script>
 </body>
 </html>

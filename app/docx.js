@@ -23,6 +23,8 @@
   // Margin between pictures in twips: at least 8 pt, up to 30 pt where a row has room. Rows are 8 pt apart.
   const PICTURE_GAP = 160, WIDEST_GAP = 600;
   const CODE_STEPS = [10, 9, 8]; // the same for code, unless its size was changed by hand
+  const GAP_STEPS = [100, 60]; // twips between the headings of a practical
+  const RULE_STEPS = [1.5, 1.25]; // between the ruled lines of the conclusion, unless changed by hand
 
   // ---------- small XML helpers ----------
 
@@ -86,6 +88,8 @@
   const effectiveSize = (img, list) => img.size || (list.length === 1 ? 'full' : 'half');
 
   const isCompact = (d) => d.compact !== false;
+  // With "Fewer pages", text starts on the line of its heading. Practicals do so unless told not to, reports only if asked.
+  const besideOf = (d) => d.beside ?? kindOf(d) === 'practical';
 
   // The parts of a practical in the college order. `d.order` rearranges them and also holds the ids of
   // the user's own headings, which are in `d.extra` as { id, name, text, images, files }.
@@ -105,6 +109,9 @@
   const isRemoved = (d, part) => (d.hidden || []).includes(part); // a college heading the user took out; its content is kept
   const lineSpaceOf = (d) => Math.min(3, Math.max(1, +d.lineSpace || 1.5)); // between the ruled lines of the conclusion
 
+  // The conclusion is ruled lines for handwriting until something is typed.
+  const isRuled = (d) => !isRemoved(d, 'conclusion') && !(d.conclusion || '').trim() && !picturesOf(d, 'conclusion').length;
+
   function fitChoices(d) {
     if (!isCompact(d)) return {};
     const practical = kindOf(d) === 'practical';
@@ -114,6 +121,8 @@
     if (parts.some((p) => (p.images || []).some((i) => !i.size && !i.width))) out.picture = PICTURE_STEPS.map((_, i) => i);
     if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
     if (practical && !isRemoved(d, 'faculty')) out.marks = [1, 0.55]; // row height of the faculty marks table
+    if (practical && isRuled(d) && lineSpaceOf(d) === RULE_STEPS[0]) out.rules = RULE_STEPS;
+    if (practical) out.gap = GAP_STEPS;
     return out;
   }
 
@@ -123,7 +132,7 @@
     return { cx: Math.round(img.w * scale), cy: Math.round(img.h * scale) };
   }
 
-  function pictureRun(id, { cx, cy }, clear, washed) {
+  function pictureRun(id, { cx, cy }, clear) {
     const clr = '<a:clrChange><a:clrFrom><a:srgbClr val="FFFFFF"/></a:clrFrom><a:clrTo><a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr></a:clrTo></a:clrChange>';
     return '<w:r><w:rPr><w:noProof/></w:rPr><w:drawing>' +
       `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${1000 + id}" name="Picture ${id}"/>` +
@@ -131,7 +140,7 @@
       '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       `<pic:nvPicPr><pic:cNvPr id="${1000 + id}" name="Picture ${id}"/><pic:cNvPicPr/></pic:nvPicPr>` +
-      `<pic:blipFill><a:blip r:embed="rIdImg${id}">${washed ? '<a:lum bright="70000" contrast="-70000"/>' : clear ? clr : ''}</a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+      `<pic:blipFill><a:blip r:embed="rIdImg${id}">${clear ? clr : ''}</a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
       `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
       '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
   }
@@ -158,6 +167,7 @@
   function buildDocument(d, tpl, pageOf = {}, step = {}) {
     const report = kindOf(d) === 'report';
     const compact = isCompact(d);
+    const beside = compact && besideOf(d);
     const geo = PAGES[kindOf(d)];
     const textWidth = geo.w - geo.left - geo.right;
     const blocks = [];
@@ -175,7 +185,26 @@
     const head = { b: true, sz: headSize * 2 };
 
     const push = (b) => { blocks.push(b); from.push({ part, line: span[0], end: span[1] }); };
+    // A heading that is not printed yet, because the text under it may start on its line: { runs, o, line }.
+    let lead = null;
+    const flushLead = () => { // nothing could: the heading gets a line of its own
+      if (!lead) return;
+      const { runs, o, line } = lead, was = span;
+      lead = null;
+      span = line === undefined ? [] : [line, line];
+      add(runs, o);
+      span = was;
+    };
+    // Adds a line of text, beside the heading if one is waiting. There its bullet or number, `mark`, is typed out.
+    const addText = (runs, o = {}, mark = '') => {
+      if (!lead) return add(runs, o);
+      const { runs: name, line, o: { keepNext, after, outline, ...kept } } = lead, { num, level, ...rest } = o;
+      lead = null;
+      if (line !== undefined) span = [line, span[1]];
+      return add(name + run(mark ? ` ${mark} ` : ' ') + runs, { ...kept, jc: 'both', ...rest });
+    };
     const add = (runs, o) => {
+      flushLead();
       const p = para(runs, { before, ...o });
       const last = blocks[blocks.length - 1];
       if (report && p.before && last && last.after) { p.before = Math.max(p.before, last.after); last.after = 0; } // Word would add the two up
@@ -184,14 +213,17 @@
       return p;
     };
     // One empty line before whatever comes next. Unlike a blank paragraph, Word drops it at the top of a page.
-    const gap = () => { before = compact ? 100 : 23 * textSize; };
+    const gap = () => { before = compact ? step.gap || GAP_STEPS[0] : 23 * textSize; };
     const blank = (o) => add('', o);
     const heading = (label, extra = '', o = {}) => add(run(label, { ...head, u: true }) + extra, { keepNext: true, ...o });
+    const isBeside = (s) => beside && !(s ? s.below : (d.below || []).includes(part)); // `s` is an own heading or a report section
+    const startHeading = (label, s) => { if (isBeside(s)) lead = { runs: run(label, { ...head, u: true }), o: { keepNext: true } }; else heading(label); };
     const itemGap = report && !compact ? { after: 60 } : {};
-    const bullet = (t, level = 0) => add(inline(t), { num: 1, level, ...itemGap });
+    const bullet = (t, level = 0) => addText(inline(t), { num: 1, level, ...itemGap }, '•');
     const newList = (start = 1) => lists.push(start) + 1;
 
     function endSection(columns) {
+      flushLead();
       const last = blocks[blocks.length - 1];
       const target = !last || typeof last === 'string' || last.sect ? blank() : last;
       target.sect = sectPr(geo, { first: sections === 0, continuous: sections > 0, columns });
@@ -260,6 +292,7 @@
     }
 
     function placeImages(list) {
+      flushLead();
       if (compact) { packImages(list); return; }
       if (list.some((img) => img.width || img.align)) { packImages(list.map((img) => (img.width ? img : { ...img, size: effectiveSize(img, list) }))); return; }
       const pics = list.map((img) => { const size = effectiveSize(img, list); return { img, size, ...fit(img, size, textWidth) }; });
@@ -273,6 +306,7 @@
 
     // rows hold ready-made runs; the first row is the heading
     function grid(rows, { widths, fill = 'D9EAF7', jc = 'left', height = 0, centre = false }) {
+      flushLead();
       const edge = (n) => `<w:${n} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`;
       push(`<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a, b) => a + b, 0)}" w:type="dxa"/>${centre ? '<w:jc w:val="center"/>' : ''}<w:tblBorders>` +
         ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(edge).join('') +
@@ -327,7 +361,9 @@
 
     // Free text: paragraphs, "- " bullets, "1. " numbering, | tables |, [image 1], ``` code ```
     // `number` gives the number for each sub-heading of a numbered report section.
-    function rich(text, pics = [], number) {
+    const SUB = /^\s*#{1,6}\s+(.*)$/;
+    const isPlain = (l) => !!l && !SUB.test(l) && !BULLET.test(l) && !NUMBER.test(l) && !MARKER.test(l.trim()) && !/^\s*(\||```|~~~)/.test(l);
+    function rich(text, pics = [], number, runOn = beside) {
       const lines = linesOf(text), nos = lineNumbers(text);
       const used = new Set();
       let list = 0, broken = true;
@@ -353,13 +389,15 @@
           continue;
         }
         // In reports "2.1 Background" on its own line is a sub-heading as well.
-        const sub = line.match(/^\s*#{1,6}\s+(.*)$/) || (report && line.length < 90 && line.match(/^\s*\**(\d+(?:\.\d+)+\.?\s+.*[^.\s])$/));
+        const sub = line.match(SUB) || (report && line.length < 90 && line.match(/^\s*\**(\d+(?:\.\d+)+\.?\s+.*[^.\s])$/));
         const b = line.match(BULLET);
         const n = line.match(NUMBER);
         if (sub) {
           const name = sub[1].replace(/\*\*/g, '').trim();
-          if (!report) add(run(name, head), { keepNext: true });
+          if (!report && runOn && isPlain(lines[i + 1])) { flushLead(); lead = { runs: run(/[:.?!]$/.test(name) ? name : `${name}:`, head), o: { keepNext: true }, line: nos[i] }; }
+          else if (!report) add(run(name, head), { keepNext: true });
           else {
+            flushLead();
             const top = blocks[blocks.length - 1].outline === 0; // straight after the section heading
             add(run(number ? `${number()} ${name.replace(/^\d+(\.\d+)*[.)]?\s+/, '')}` : name, { b: true, sz: subSize * 2 }), { keepNext: true, before: top ? 0 : compact ? 80 : 200, after: compact ? 20 : 60, outline: 1 });
           }
@@ -367,17 +405,17 @@
         }
         else if (b) bullet(b[2], b[1].replace(/\t/g, '  ').length >= 2 ? 1 : 0);
         else if (n) {
-          if (!list || (n[2] === '1' && broken)) list = newList(+n[2]);
+          if (!list || lead || (n[2] === '1' && broken)) list = newList(+n[2] + (lead ? 1 : 0)); // beside a heading the first number is typed out
           broken = false;
-          add(inline(n[3]), { num: list, ...itemGap });
-        } else { add(inline(line.trim()), report ? { after: compact ? 40 : 120 } : {}); broken = true; }
+          addText(inline(n[3]), { num: list, ...itemGap }, `${n[2]}.`);
+        } else { addText(inline(line.trim()), report ? { after: compact ? 40 : 120 } : {}); broken = true; }
       }
       span = [];
       const rest = pics.filter((p) => !used.has(p));
       if (rest.length) placeImages(rest);
     }
 
-    const section = (label, body) => { heading(label); body(); gap(); };
+    const section = (label, body) => { startHeading(label); body(); flushLead(); gap(); };
     const filled = (s) => linesOf(s).length > 0;
     const has = (key) => filled(d[key]) || picturesOf(d, key).length > 0;
 
@@ -419,9 +457,7 @@
 
       // --- cover page ---
       if (pbl) {
-        const mark = Object.keys(tpl.binary).find((p) => p !== tpl.banner);
-        images.push({ part: mark });
-        add(pictureRun(images.length, { cx: 1168400, cy: 1309860 }, false, true), { jc: 'center', after: 200 });
+        space(3, 16);
         line(text('reportType') || 'Report (Project Based Learning)', { b: true, sz: pt(0) }, { after: 280 });
         const rolls = members.map((m) => (m.roll || '').trim()).filter(Boolean).join(', ');
         const bold = (t) => t && line(t, { b: true }, { after: 200 });
@@ -481,11 +517,13 @@
         // In compact reports only the cover keeps a page to itself.
         const newPage = compact ? i === 0 && d.contents === false : i === 0 || !!d.newPages;
         if (newPage) before = 0;
-        add(`<w:bookmarkStart w:id="${i + 1}" w:name="${s.ref}"/>${run(label, heading1)}<w:bookmarkEnd w:id="${i + 1}"/>`,
-          { jc: 'left', keepNext: true, newPage, before: newPage ? 0 : compact ? 160 : 320, after: compact ? 40 : 120, outline: 0 });
+        lead = { runs: `<w:bookmarkStart w:id="${i + 1}" w:name="${s.ref}"/>${run(label, heading1)}<w:bookmarkEnd w:id="${i + 1}"/>`,
+          o: { jc: 'left', keepNext: true, newPage, before: newPage ? 0 : compact ? 160 : 320, after: compact ? 40 : 120, outline: 0 } };
+        if (!isBeside(s)) flushLead();
         let sub = 0;
         rich(s.text, s.images || [], d.numbered ? () => `${i + 1}.${++sub}` : undefined);
         codeFiles(s.files, (f) => { if ((f.name || '').trim()) add(run(f.name.trim(), { b: true }), { jc: 'left', keepNext: true, after: 40 }); });
+        flushLead();
         before = 0;
       });
     }
@@ -505,7 +543,7 @@
       gap();
 
       const outcomes = (label, intro, code, text, pics) => section(label, () => {
-        add(run(intro), { keepNext: true });
+        addText(run(intro), { keepNext: true });
         eachLine(text, pics, (l, i) => add(run(`${code} ${+no || no}.${i + 1}:`, { b: true }) + run(' ') + inline(unlabel(l)), { num: 1 }));
       });
       const parts = {
@@ -513,7 +551,7 @@
         objective() {
           if (has('objective')) section('Learning Objective:', () => {
             const one = linesOf(d.objective).filter((l) => !MARKER.test(l.trim())).length === 1;
-            eachLine(d.objective, picturesOf(d, 'objective'), (l) => { if (one) add(inline(unmark(l))); else bullet(unmark(l)); });
+            eachLine(d.objective, picturesOf(d, 'objective'), (l) => { if (one) addText(inline(unmark(l))); else bullet(unmark(l)); });
           });
         },
         tools() { if (has('tools')) section('Tools:', () => rich(d.tools, picturesOf(d, 'tools'))); },
@@ -521,16 +559,19 @@
         applications() { if (has('applications')) section('Applications:', () => rich(d.applications, picturesOf(d, 'applications'))); },
         procedure() {
           if (has('procedure')) section('Procedure:', () => {
-            const num = newList();
-            eachLine(d.procedure, picturesOf(d, 'procedure'), (l) => add(inline(unmark(l)), { num }));
+            const num = newList(lead ? 2 : 1);
+            eachLine(d.procedure, picturesOf(d, 'procedure'), (l, i) => {
+              if (!i && !lead && beside) lists[num - 2] = 1; // a picture came first, so step 1 is not beside the heading
+              addText(inline(unmark(l)), { num }, '1.');
+            });
           });
         },
         code() {
           if (!(d.files || []).some((f) => (f.code || '').trim())) return;
-          heading((d.codeLabel || 'Code') + ':');
+          startHeading((d.codeLabel || 'Code') + ':');
           codeFiles(d.files, (f, i, count) => {
             const name = (f.name || '').trim();
-            if (name || count > 1) add(run(`${i + 1}. ${name}`.trim(), head), { jc: 'left', keepNext: true });
+            if (name || count > 1) addText(run(`${i + 1}. ${name}`.trim(), head), { jc: 'left', keepNext: true });
           });
         },
         output() { if ((d.images || []).length) section('Output:', () => placeImages(d.images)); },
@@ -540,9 +581,9 @@
         conclusion() { // typed, or ruled lines for handwriting
           if (has('conclusion')) { section('Conclusion:', () => rich(d.conclusion, picturesOf(d, 'conclusion'))); return; }
           const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
-          const ruled = { line: Math.round(lineSpaceOf(d) * 240), keepNext: true };
-          heading('Conclusion:', '', { line: 360 });
-          blank(ruled);
+          const ruled = { line: Math.round((step.rules || lineSpaceOf(d)) * 240), keepNext: true };
+          heading('Conclusion:', '', { line: Math.max(360, ruled.line) });
+          if (!isBeside()) blank(ruled); // otherwise writing starts beside the heading
           blank({ ...ruled, border: `<w:pBdr>${rule('top')}${rule('bottom')}</w:pBdr>` });
           const ruleCount = Math.min(20, Math.max(3, +d.lines || 4));
           for (let i = 2; i < ruleCount; i++) blank({ ...ruled, border: `<w:pBdr>${rule('bottom')}${rule('between')}</w:pBdr>` });
@@ -551,8 +592,9 @@
         },
         viva() {
           if (!has('viva')) return;
-          heading('Viva Questions:');
-          eachLine(d.viva, picturesOf(d, 'viva'), (l, i) => add(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
+          startHeading('Viva Questions:');
+          eachLine(d.viva, picturesOf(d, 'viva'), (l, i) => addText(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line: compact ? 240 : 276 }));
+          flushLead();
           gap();
         },
         faculty() {
@@ -568,9 +610,10 @@
       const own = (s) => {
         if (!s || !hasContent(s)) return;
         const name = (s.name || '').trim();
-        if (name) heading(/[:?]$/.test(name) ? name : `${name}:`);
+        if (name) startHeading(/[:?]$/.test(name) ? name : `${name}:`, s);
         rich(s.text, s.images || []);
         codeFiles(s.files, (f) => { if ((f.name || '').trim()) add(run(f.name.trim(), { b: true }), { jc: 'left', keepNext: true }); });
+        flushLead();
         gap();
       };
       for (const key of orderOf(d).filter((k) => !isRemoved(d, k))) {
@@ -666,8 +709,7 @@
     const WML = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
     const decl = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     const parts = ['styles', 'numbering', 'settings', 'webSettings', 'fontTable', 'footnotes', 'endnotes'];
-    // A picture is either the user's own or a part the template already has (the logo on a cover).
-    const media = (img, i) => (img.part ? img.part.replace('word/', '') : `media/output${i + 1}.${img.mime === 'image/png' ? 'png' : 'jpeg'}`);
+    const media = (img, i) => `media/output${i + 1}.${img.mime === 'image/png' ? 'png' : 'jpeg'}`;
     const rel = (id, type, target) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`;
     const override = (part, type) => `<Override PartName="/word/${part}.xml" ContentType="${type}+xml"/>`;
 
@@ -687,11 +729,11 @@
       ['word/numbering.xml', numberingXml(lists)],
       ...Object.entries({ ...tpl.text, 'word/header.xml': headerXml(d, tpl), 'word/footer.xml': footerXml(d, tpl), 'word/styles.xml': stylesXml(tpl.text['word/styles.xml'], sizesOf(d).textSize) }),
       ...Object.entries(tpl.binary).map(([p, b64]) => [p, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]),
-      ...images.map((img, i) => [`word/${media(img, i)}`, img.bytes]).filter(([, bytes]) => bytes),
+      ...images.map((img, i) => [`word/${media(img, i)}`, img.bytes]),
     ];
     return zip(entries);
   }
 
-  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);
