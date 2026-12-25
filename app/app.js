@@ -31,7 +31,7 @@
   const createPractical = (from = {}) => ({
     id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
     files: [{ name: '', code: '' }], images: [], theoryImages: [], stripBlank: true, clearWhite: false, lines: 4,
-    order: from.order && [...from.order], extra: (from.extra || []).map((s) => ({ ...section(s.name), id: s.id })), // the same headings, empty
+    lineSpace: Docx.lineSpaceOf(from), order: from.order && [...from.order], hidden: [...(from.hidden || [])], extra: (from.extra || []).map((s) => ({ ...section(s.name), id: s.id })), // the same headings, empty
   });
 
   const LAYOUTS = {
@@ -145,7 +145,7 @@
     cur = p;
     Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p) }); // fills in what older drafts do not have
     const report = isReport(p);
-    if (!report) p.extra ||= [];
+    if (!report) { p.extra ||= []; p.hidden ||= []; }
     $('#kindPractical').setAttribute('aria-pressed', !report);
     $('#kindReport').setAttribute('aria-pressed', report);
     $('#new').textContent = report ? 'New report' : 'New practical';
@@ -163,6 +163,7 @@
       renderMembers();
       renderSections();
     } else {
+      renderLineSpace();
       renderParts();
       renderFiles($('#files'), p, true);
       renderImages($('#images'), p, 'images');
@@ -393,14 +394,85 @@
       end.before(el);
     }
     $$('#sheet .part .text').forEach(grow);
+    renderRemoved();
+  }
+
+  // ---------- removing the college headings ----------
+  const headingOf = (el) => $('h2 select', el)?.value || $('h2', el).textContent.replace(':', '').trim();
+  const collegePart = (key) => $(`#sheet > section[data-s=${key}]`);
+  const removedParts = () => Docx.orderOf(cur).filter((key) => Docx.isRemoved(cur, key));
+
+  // Takes the removed headings off the page and lists them beside "Add heading", to bring them back.
+  function renderRemoved() {
+    $$('#sheet > section[data-s]').forEach((el) => { el.hidden = Docx.isRemoved(cur, el.dataset.s); });
+    $$('.removed').forEach((box) => box.replaceChildren(...removedParts().map((key) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn small';
+      b.textContent = `Bring back ${headingOf(collegePart(key))}`;
+      b.onclick = () => {
+        bringBack(key);
+        collegePart(key).scrollIntoView({ block: 'center' });
+        $('.grip', collegePart(key)).focus({ preventScroll: true });
+      };
+      return b;
+    })));
+  }
+  function bringBack(key) {
+    if (!Docx.isRemoved(cur, key)) return;
+    cur.hidden = cur.hidden.filter((k) => k !== key);
+    renderRemoved();
+    $$('textarea', collegePart(key)).forEach(grow);
+    changed();
+  }
+  function hasWork(key) {
+    if (key === 'conclusion' || key === 'faculty') return false;
+    if (key === 'code') return Docx.hasContent({ files: cur.files });
+    if (key === 'output') return cur.images.length > 0;
+    return !!(cur[key] || '').trim() || (key === 'theory' && cur.theoryImages.length > 0);
+  }
+  function addRemove(el) {
+    const key = el.dataset.s, b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'x del';
+    b.textContent = 'Remove';
+    b.setAttribute('aria-label', `Remove ${headingOf(el)}`);
+    b.onclick = () => {
+      const name = headingOf(el);
+      if (hasWork(key) && !confirm(`Remove "${name}" from this practical?\n\nWhat is in it is kept. "Bring back ${name}", beside "Add heading", returns it.`)) return;
+      cur.hidden = [...cur.hidden, key];
+      renderRemoved();
+      changed();
+    };
+    el.append(b);
+  }
+
+  // ---------- advanced mode: remembered on this device, for every document ----------
+  function setAdvanced(on) {
+    $('#advanced').checked = on;
+    document.body.classList.toggle('advanced', on);
+    try { localStorage.setItem('advanced', on ? '1' : ''); } catch { /* storage is blocked */ }
+  }
+  $('#advanced').onchange = (e) => setAdvanced(e.target.checked);
+  try { setAdvanced(!!localStorage.getItem('advanced')); } catch { /* stays off */ }
+
+  // ---------- space between the ruled lines of the conclusion ----------
+  function renderLineSpace() {
+    const now = Docx.lineSpaceOf(cur);
+    $('#lineSpace').textContent = now;
+    $('#lineLess').disabled = now <= 1;
+    $('#lineMore').disabled = now >= 3;
+  }
+  for (const [id, by] of [['#lineLess', -0.25], ['#lineMore', 0.25]]) {
+    $(id).onclick = () => { cur.lineSpace = Docx.lineSpaceOf({ lineSpace: Docx.lineSpaceOf(cur) + by }); renderLineSpace(); changed(); };
   }
 
   // ---------- moving sections ----------
-  const partsBeside = (el) => [...el.parentElement.children].filter((c) => c.dataset.s !== undefined);
+  const partsBeside = (el, removedToo) => [...el.parentElement.children].filter((c) => c.dataset.s !== undefined && (removedToo || !c.hidden));
 
   // Saves the order now on the page.
   function reordered(el) {
-    const now = partsBeside(el).map((c) => c.dataset.s);
+    const now = partsBeside(el, true).map((c) => c.dataset.s);
     if (isReport(cur)) {
       const was = cur.sections, at = now.indexOf(el.dataset.s);
       cur.sections = now.map((i) => was[i]);
@@ -495,7 +567,7 @@
 
   // ---------- events ----------
   $$('[data-rich]').forEach(addTools);
-  $$('#sheet > [data-s]').forEach((el) => addGrip(el, () => ($('h2 select', el) || $('h2', el)).value || $('h2', el).textContent.replace(':', '')));
+  $$('#sheet > [data-s]').forEach((el) => { addRemove(el); addGrip(el, () => headingOf(el)); });
   $$('[data-k]').forEach((el) => el.addEventListener('input', () => {
     if (el.dataset.k === 'layout') { changeLayout(el.value); show(cur); changed(); return; }
     cur[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
@@ -503,7 +575,10 @@
     grow(el);
     changed();
   }));
-  const toPractical = (files, key) => addImages(files, $(`#${key}`), cur, key, key === 'theoryImages' ? $('[data-k=theory]') : undefined);
+  const toPractical = (files, key) => {
+    bringBack(key === 'images' ? 'output' : 'theory'); // a picture must not go to a heading that is not printed
+    return addImages(files, $(`#${key}`), cur, key, key === 'theoryImages' ? $('[data-k=theory]') : undefined);
+  };
   $$('[data-pick]').forEach((el) => el.addEventListener('change', async () => { await toPractical([...el.files], el.dataset.pick); el.value = ''; }));
   $('#addFile').onclick = () => addFile($('#files'), cur, true);
   $('#loadCode').onchange = (e) => loadCode(e.target, $('#files'), cur, true);
@@ -595,8 +670,9 @@
     const found = report
       ? [...Object.keys(COVER).filter((k) => parsed[k]).map((k) => COVER[k]), ...parsed.sections.map((s) => (s.files ? `${s.name} (${count(s.files.length)})` : s.name))]
       : [...Object.keys(NAMES).filter((k) => parsed[k]).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k])), ...(parsed.extra || []).map((s) => s.name)];
+    const out = report ? [] : removedParts().filter((k) => parsed[k === 'code' ? 'files' : k]).map((k) => headingOf(collegePart(k)));
     $('#pasteOk').disabled = !found.length;
-    $('#pasteFound').textContent = found.length ? `Found: ${found.join(', ')}` : e.target.value.trim() ? `No headings found. Put each heading, such as "${report ? 'Abstract' : 'Theory:'}", on its own line.` : '';
+    $('#pasteFound').textContent = found.length ? `Found: ${found.join(', ')}${out.length ? `. Filled in but not printed, because you removed the heading: ${out.join(', ')}` : ''}` : e.target.value.trim() ? `No headings found. Put each heading, such as "${report ? 'Abstract' : 'Theory:'}", on its own line.` : '';
   };
   $('#paste').addEventListener('close', () => {
     if ($('#paste').returnValue !== 'ok') return;
@@ -694,7 +770,7 @@
     if (isReport(cur)) empty = cur.sections.filter((s) => !Docx.hasContent(s)).map((s) => s.name || 'unnamed section');
     else {
       const has = (k) => (k === 'files' ? cur.files.some((f) => f.code.trim()) : k === 'images' ? cur.images.length : trim(k));
-      empty = Object.entries({ aim: 'Aim', objective: 'Learning Objective', tools: 'Tools', theory: 'Theory', files: cur.codeLabel, images: 'Output', result: 'Result', lo: 'Learning Outcomes', co: 'Course Outcomes', viva: 'Viva Questions' }).filter(([k]) => !has(k)).map(([, v]) => v);
+      empty = Object.entries({ aim: 'Aim', objective: 'Learning Objective', tools: 'Tools', theory: 'Theory', files: cur.codeLabel, images: 'Output', result: 'Result', lo: 'Learning Outcomes', co: 'Course Outcomes', viva: 'Viva Questions' }).filter(([k]) => !has(k) && !Docx.isRemoved(cur, { files: 'code', images: 'output' }[k] || k)).map(([, v]) => v);
     }
     return empty.length ? ` Left out because empty: ${empty.join(', ')}.` : '';
   }

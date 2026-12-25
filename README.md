@@ -9,9 +9,13 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 - **Laptop:** double-click `index.html`, or open the website.
 - **Phone:** open the website. To keep it like an app, choose *Add to Home screen* in the browser menu. After the first visit it also opens without internet.
 
-## Your own headings and their order
+## Advanced mode: headings and line spacing
 
-**Add heading** gives a practical a heading of your own, with text, tables, pictures and code. Drag the dots beside any heading to move it; the page folds down to its headings while you drag. The arrow keys work on the dots too. A new practical starts with the same headings in the same order. Reports work the same way.
+Tick **Advanced mode** beside **Fewer pages** (on a phone, under **Layout**) to see the controls below. Unticking it only hides them; the document stays as you made it.
+
+**Add heading** gives a practical a heading of your own, with text, tables, pictures and code. Drag the dots beside any heading to move it; the page folds down to its headings while you drag. The arrow keys work on the dots too. **Remove** takes any heading out. A college heading keeps what was in it, and **Bring back** beside **Add heading** returns it. A new practical starts with the same headings in the same order. Reports work the same way.
+
+Under **Conclusion**, set how many ruled lines are left for handwriting, and use − and + to change the space between them.
 
 ## Content from an AI chat
 

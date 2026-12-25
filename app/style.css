@@ -64,6 +64,17 @@ main { min-width: 0; padding: 0 24px 60px; }
 .note code { font-family: Consolas, monospace; background: var(--desk); padding: 0 4px; border-radius: 3px; }
 .addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 18px; }
 .addrow .note { margin: 0; }
+.removed { display: flex; flex-wrap: wrap; gap: 6px; }
+.removed:empty { display: none; }
+.removed .btn.small { border-style: dashed; margin: 0; }
+#sheet > section > .del { position: absolute; top: -3px; right: 0; }
+.stepper { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.stepper .btn { min-width: 38px; min-height: 34px; padding: 2px 8px; font-size: 18px; line-height: 1; }
+.stepper .btn:disabled { opacity: .4; }
+.stepper output { min-width: 34px; text-align: center; font-weight: 700; color: var(--navy); }
+
+/* Advanced mode only shows or hides these controls. What was changed with them stays in the document. */
+body:not(.advanced) :is(.adv, .grip, #sheet > section > .del, #sheet > .part header .x) { display: none; }
 
 /* the dots that move a section, and the page folded to its headings while one is dragged */
 .sheet [data-s] { position: relative; }
@@ -177,6 +188,8 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
   .part header .x { padding: 9px 11px; }
   .grip { top: -11px; right: -10px; width: 44px; height: 44px; }
   .part header { padding-right: 38px; }
+  #sheet > section > .del { top: -8px; right: 36px; padding: 10px 8px; }
+  .stepper .btn { min-width: 48px; min-height: 44px; }
   .part .grip { top: 13px; }
   .folded .grip, .folded .part .grip { top: 0; right: 0; }
   .sheet .part .name { flex-basis: 100%; }

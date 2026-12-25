@@ -96,14 +96,18 @@
   }
 
   // What may be tightened to save a page, each from the college look to the smallest. The preview picks the values.
+  const isRemoved = (d, part) => (d.hidden || []).includes(part); // a college heading the user took out; its content is kept
+  const lineSpaceOf = (d) => Math.min(3, Math.max(1, +d.lineSpace || 1.5)); // between the ruled lines of the conclusion
+
   function fitChoices(d) {
     if (!isCompact(d)) return {};
     const practical = kindOf(d) === 'practical';
-    const parts = practical ? [d, ...(d.extra || [])] : d.sections || [];
+    const inUse = (part, list) => (isRemoved(d, part) ? [] : list);
+    const parts = practical ? [{ images: inUse('output', d.images), theoryImages: inUse('theory', d.theoryImages), files: inUse('code', d.files) }, ...(d.extra || [])] : d.sections || [];
     const out = {};
     if (parts.some((p) => [...(p.images || []), ...(p.theoryImages || [])].some((i) => !i.size))) out.picture = PICTURE_STEPS.map((_, i) => i);
     if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
-    if (practical) out.marks = [1, 0.55]; // row height of the faculty marks table
+    if (practical && !isRemoved(d, 'faculty')) out.marks = [1, 0.55]; // row height of the faculty marks table
     return out;
   }
 
@@ -458,7 +462,7 @@
         co() { if (filled(d.co)) outcomes('Course Outcomes:', 'Upon completion of the experiment, students will be able to:', 'CO', d.co); },
         conclusion() { // ruled lines for handwriting
           const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
-          const ruled = { line: 360, keepNext: true };
+          const ruled = { line: Math.round(lineSpaceOf(d) * 240), keepNext: true };
           heading('Conclusion:', '', { line: 360 });
           blank(ruled);
           blank({ ...ruled, border: `<w:pBdr>${rule('top')}${rule('bottom')}</w:pBdr>` });
@@ -491,7 +495,7 @@
         codeFiles(s.files, (f) => { if ((f.name || '').trim()) add(run(f.name.trim(), { b: true }), { jc: 'left', keepNext: true }); });
         gap();
       };
-      for (const key of orderOf(d)) if (parts[key]) parts[key](); else own((d.extra || []).find((s) => s.id === key));
+      for (const key of orderOf(d).filter((k) => !isRemoved(d, k))) if (parts[key]) parts[key](); else own((d.extra || []).find((s) => s.id === key));
     }
   }
 
@@ -606,6 +610,6 @@
     return zip(entries);
   }
 
-  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, orderOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, orderOf, isRemoved, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);
