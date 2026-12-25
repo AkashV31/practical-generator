@@ -1,5 +1,7 @@
 # TCET Practical Generator
 
+**Open it: https://akashv31.github.io/practical-generator/**
+
 Makes practicals and project reports in the TCET format, as Word or PDF. Runs entirely in the browser, on a laptop or a phone. Nothing you type is uploaded; it is saved in the browser you use.
 
 ## Use it
