@@ -224,7 +224,7 @@
         ...cur.sections.map((s, i) => [s.name.trim() || 'No name yet', () => $(`#sections > [data-s="${i}"]`), Docx.hasContent(s)])]
       : Docx.orderOf(cur).filter((k) => !Docx.isRemoved(cur, k)).map((k) => {
         const own = ownPart(k);
-        const full = own ? Docx.hasContent(own) : k === 'conclusion' || k === 'faculty' || (k === 'code' ? cur.files.some((f) => f.code.trim()) : !!(cur[k] || '').trim() || Docx.picturesOf(cur, k).length > 0);
+        const full = own ? Docx.hasContent(own) : k === 'conclusion' || k === 'faculty' || (k === 'code' ? cur.files.some((f) => f.code.trim()) : !!Docx.typedIn(cur, k).trim() || Docx.picturesOf(cur, k).length > 0);
         return [own ? own.name.trim() || 'No name yet' : headingOf(collegePart(k)), () => collegeOrOwn(k), full];
       });
     const box = $('#outline ul'), key = JSON.stringify(list.map(([name, , full]) => [name, full]));
@@ -265,7 +265,7 @@
 
   // ---------- editor ----------
   function grow(t) {
-    if (t.tagName !== 'TEXTAREA' || t.closest('.file') || !t.offsetParent) return;
+    if (t.tagName !== 'TEXTAREA' || t.closest('.file, #fromText') || !t.offsetParent) return;
     t.style.height = 'auto';
     t.style.height = `${t.scrollHeight + 2}px`;
   }
@@ -281,6 +281,11 @@
     if (!report) {
       p.extra ||= []; p.hidden ||= []; p.below ||= []; p.pics ||= {};
       for (const key of OTHER_PICTURES) p.pics[key] ||= [];
+      if (p.objectiveText === undefined) { // saved before there were two boxes, when a single line was printed without a bullet
+        const lines = (p.objective || '').split('\n').filter((l) => l.trim()), text = lines.filter((l) => !/^\s*\[image \d+\]\s*$/i.test(l));
+        p.objectiveText = text.length === 1 ? text[0].trim().replace(/^([-*•]|\d{1,3}[.)])\s+/, '') : '';
+        if (text.length === 1) p.objective = lines.filter((l) => l !== text[0]).join('\n');
+      }
     }
     $('#kindPractical').setAttribute('aria-pressed', !report);
     $('#kindReport').setAttribute('aria-pressed', report);
@@ -294,6 +299,7 @@
     });
     $('#newPages').hidden = p.compact;
     $('#besideBox').hidden = !p.compact;
+    if (!$('#fromText').closest(report ? '#reportSheet' : '#sheet')) $(report ? '#reportSheet .banner' : '#sheet .banner').after($('#fromText'));
     document.body.classList.toggle('beside', p.compact && p.beside);
     $$('#sheet > section .below input').forEach((el) => { el.checked = !(p.below || []).includes(el.closest('[data-s]').dataset.s); });
     if (report) {
@@ -1004,7 +1010,7 @@
   }
   // Beside the sheet the browser would open the file and leave the app.
   document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
-  document.addEventListener('drop', (e) => { if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); if (!$('dialog[open]')) takeFiles([...e.dataTransfer.files]); } });
+  document.addEventListener('drop', (e) => { if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); if (cur && !$('dialog[open]')) takeFiles([...e.dataTransfer.files]); } }); // `cur` is empty until the saved work is open
 
   // ---------- phone: the list and the text sizes open on demand ----------
   function menu(open) {
@@ -1039,12 +1045,12 @@
   const read = (text, p) => (isReport(p) ? Parse.parseReport(text) : Parse.parsePractical(text, (p.extra || []).map((s) => s.name)));
   const foundIn = (parsed, report) => (report
       ? [...Object.keys(COVER).filter((k) => parsed[k]).map((k) => COVER[k]), ...parsed.sections.map((s) => (s.files ? `${s.name} (${count(s.files.length)})` : s.name))]
-      : [...Object.keys(NAMES).filter((k) => parsed[k]).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k])), ...(parsed.extra || []).map((s) => s.name)]);
+      : [...Object.keys(NAMES).filter((k) => Docx.typedIn(parsed, k)).map((k) => (k === 'files' ? `Code (${count(parsed.files.length)})` : NAMES[k])), ...(parsed.extra || []).map((s) => s.name)]);
   $('#pasteText').oninput = (e) => {
     const report = isReport(cur);
     parsed = read(e.target.value, cur);
     const found = foundIn(parsed, report);
-    const out = report ? [] : removedParts().filter((k) => parsed[k === 'code' ? 'files' : k]).map((k) => headingOf(collegePart(k)));
+    const out = report ? [] : removedParts().filter((k) => Docx.typedIn(parsed, k === 'code' ? 'files' : k)).map((k) => headingOf(collegePart(k)));
     $('#pasteOk').disabled = !found.length;
     $('#pasteFound').textContent = found.length ? `Found: ${found.join(', ')}${out.length ? `. Filled in but not printed, because you removed the heading: ${out.join(', ')}` : ''}` : e.target.value.trim() ? `No headings found. Put each heading, such as "${report ? 'Abstract' : 'Theory:'}", on its own line.` : '';
   };
@@ -1091,41 +1097,59 @@
   }
   // Nothing written yet. A title and number may be there already.
   const isBlank = (p) => (isReport(p) ? !p.sections.some(Docx.hasContent)
-    : !['aim', 'objective', 'tools', 'theory', 'applications', 'procedure', 'result', 'lo', 'co', 'conclusion', 'viva'].some((k) => (p[k] || '').trim())
+    : !['aim', 'objective', 'tools', 'theory', 'applications', 'procedure', 'result', 'lo', 'co', 'conclusion', 'viva'].some((k) => Docx.typedIn(p, k).trim())
       && !(p.files || []).some((f) => (f.code || '').trim()) && !(p.extra || []).some(Docx.hasContent) && !Docx.PICTURE_PARTS.some((k) => Docx.picturesOf(p, k).length));
   // The same practical or report, going by its number or title.
   const isSame = (p, parsed) => (isReport(p) ? !!parsed.title && p.title.trim().toLowerCase() === parsed.title.trim().toLowerCase() : !!parsed.expNo && +p.expNo === +parsed.expNo);
   const unnamed = (p) => !(isReport(p) ? p.title : p.expNo || '').trim();
 
-  // Each file fills the open document if that is empty or the same one, and otherwise gets a new one, so nothing is lost.
+  // Fills the open document if that is empty or the same one, and otherwise a new one, so nothing is lost.
+  // Says what it did, or nothing if the text has no headings.
+  async function importText(text, source) {
+    const kind = Parse.kindOf(text) || cur.kind || 'practical';
+    const like = isReport(cur) === (kind === 'report') ? cur : all.find((p) => isReport(p) === (kind === 'report')) || create(kind);
+    let parsed = read(text, like);
+    const found = foundIn(parsed, kind === 'report');
+    if (!text || !found.length) return '';
+    const fits = (p) => isReport(p) === (kind === 'report') && (isSame(p, parsed) || (isBlank(p) && (unnamed(p) || !(kind === 'report' ? parsed.title : parsed.expNo))));
+    if (timer) await save();
+    let p = fits(cur) ? cur : all.find((x) => isBlank(x) && fits(x));
+    const fresh = !p;
+    if (fresh) all.push(p = create(kind, like));
+    if (p !== cur) show(p);
+    parsed = read(text, cur); // again, now that its own headings are known
+    fill(parsed);
+    const out = kind === 'report' ? [] : removedParts().filter((k) => Docx.typedIn(parsed, k === 'code' ? 'files' : k));
+    const note = `Filled ${found.length} parts from ${source}${fresh ? ` into a new ${kind}` : ''}. Undo takes it back.${out.length ? ` Not printed, because you removed the heading: ${out.map((k) => headingOf(collegePart(k))).join(', ')}.` : ''}`;
+    show(cur);
+    changed(note);
+    backToEditing();
+    scrollTo(0, 0);
+    return note;
+  }
   async function importFiles(files) {
     const failed = [], filled = [];
-    let note = '';
     for (const f of files) {
-      const text = await textOf(f).catch(() => ''), kind = Parse.kindOf(text) || cur.kind || 'practical';
-      const like = isReport(cur) === (kind === 'report') ? cur : all.find((p) => isReport(p) === (kind === 'report')) || create(kind);
-      let parsed = read(text, like);
-      const found = foundIn(parsed, kind === 'report');
-      if (!text || !found.length) { failed.push(f.name); continue; }
-      const fits = (p) => isReport(p) === (kind === 'report') && (isSame(p, parsed) || (isBlank(p) && (unnamed(p) || !(kind === 'report' ? parsed.title : parsed.expNo))));
-      if (timer) await save();
-      let p = fits(cur) ? cur : all.find((x) => isBlank(x) && fits(x));
-      const fresh = !p;
-      if (fresh) all.push(p = create(kind, like));
-      if (p !== cur) show(p);
-      parsed = read(text, cur); // again, now that its own headings are known
-      fill(parsed);
-      const out = kind === 'report' ? [] : removedParts().filter((k) => parsed[k === 'code' ? 'files' : k]);
-      note = `Filled ${found.length} parts from ${f.name}${fresh ? ` into a new ${kind}` : ''}. Undo takes it back.${out.length ? ` Not printed, because you removed the heading: ${out.map((k) => headingOf(collegePart(k))).join(', ')}.` : ''}`;
-      show(cur);
-      changed(note);
-      filled.push(f.name);
+      const note = await importText(await textOf(f).catch(() => ''), f.name);
+      if (note) filled.push(note); else failed.push(f.name);
     }
-    if (filled.length) { backToEditing(); scrollTo(0, 0); }
     if (!failed.length) { if (filled.length > 1) changed(`Filled ${filled.length} documents, one for each file.`); return; }
     if (timer) await save();
-    status(`Found no headings in ${failed.join(', ')}. Choose the .txt file from your AI chat, with headings such as "Theory:" on their own line.${filled.length ? ` ${note}` : ''}`);
+    status(`Found no headings in ${failed.join(', ')}. Choose the .txt file from your AI chat, with headings such as "Theory:" on their own line.${filled.length ? ` ${filled.pop()}` : ''}`);
   }
+  // The same from the text box of Advanced mode.
+  $('#textContent').oninput = (e) => {
+    const text = e.target.value, kind = Parse.kindOf(text) || cur.kind || 'practical', report = kind === 'report';
+    const found = foundIn(read(text, report === isReport(cur) ? cur : { kind }), report);
+    $('#useText').disabled = !found.length;
+    $('#textFound').textContent = found.length ? `Found a ${kind}: ${found.join(', ')}` : text.trim() ? 'No headings found. Put each heading, such as "Theory:", on its own line.' : '';
+  };
+  $('#useText').onclick = async () => {
+    const box = $('#textContent');
+    if (!await importText(box.value, 'your text')) return;
+    box.value = '';
+    box.dispatchEvent(new Event('input'));
+  };
   $('#import').onclick = () => $('#importFile').click();
   $('#importFile').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; await importFiles(files); };
 
@@ -1451,7 +1475,7 @@
     let empty;
     if (isReport(cur)) empty = cur.sections.filter((s) => !Docx.hasContent(s)).map((s) => s.name || 'unnamed section');
     else {
-      const has = (k) => (k === 'files' ? cur.files.some((f) => f.code.trim()) : k === 'images' ? cur.images.length : trim(k));
+      const has = (k) => (k === 'files' ? cur.files.some((f) => f.code.trim()) : k === 'images' ? cur.images.length : Docx.typedIn(cur, k).trim());
       empty = Object.entries({ aim: 'Aim', objective: 'Learning Objective', tools: 'Tools', theory: 'Theory', files: cur.codeLabel, images: 'Output', result: 'Result', lo: 'Learning Outcomes', co: 'Course Outcomes', viva: 'Viva Questions' }).filter(([k]) => !has(k) && !Docx.isRemoved(cur, { files: 'code', images: 'output' }[k] || k)).map(([, v]) => v);
     }
     return empty.length ? ` Left out because empty: ${empty.join(', ')}.` : '';

@@ -127,6 +127,12 @@
       const t = (body[k] || []).join('\n').trim();
       if (t) out[k] = t;
     }
+    if (out.objective) { // lines without a bullet go to the box for plain text, unless they are a list of points without marks
+      const lines = out.objective.split('\n').filter((l) => l.trim()), isPoint = (l) => /^\s*([-*•●▪]|\d{1,3}[.)])\s+/.test(l);
+      const marked = lines.some(isPoint), text = lines.filter((l, i) => (marked ? !isPoint(l) : lines.length === 1 || (i === 0 && /:\**\s*$/.test(l))));
+      out.objectiveText = text.join('\n');
+      out.objective = lines.filter((l) => !text.includes(l)).join('\n');
+    }
     const conclusion = (body.conclusion || []).filter((l) => !/^[\s_.\-–—]*$/.test(l)).join('\n').trim(); // not the blank lines of a sheet
     if (conclusion) out.conclusion = conclusion;
     const files = parseFiles(body.code || []);

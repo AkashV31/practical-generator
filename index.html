@@ -34,7 +34,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="app/style.css?v=7782ebf6">
+<link rel="stylesheet" href="app/style.css?v=fdc3f290">
 <link rel="stylesheet" href="app/preview.css?v=04c761dd">
 </head>
 <body>
@@ -102,7 +102,9 @@
     <div class="addrow adv"><button class="btn small addHeading">Add heading</button><span class="note">Add your own headings. Drag the dots beside any heading to move it.</span><span class="removed"></span></div>
 
     <section data-s="aim"><h2>Aim:</h2><textarea data-k="aim" placeholder="To develop…"></textarea></section>
-    <section data-s="objective"><h2>Learning Objective:</h2><p class="note">One per line. Bullets are added for you.</p><textarea data-k="objective"></textarea></section>
+    <section data-s="objective"><h2>Learning Objective:</h2>
+      <p class="note" id="objectiveTextNote">Text without bullet points.</p><textarea data-k="objectiveText" aria-labelledby="objectiveTextNote"></textarea>
+      <p class="note next" id="objectiveNote">Bullet points, one per line. Bullets are added for you.</p><textarea data-k="objective" aria-labelledby="objectiveNote"></textarea></section>
     <section data-s="tools"><h2>Tools:</h2><textarea data-k="tools" data-rich></textarea></section>
 
     <section data-s="theory"><h2>Theory:</h2>
@@ -141,6 +143,13 @@
     <section data-s="faculty"><h2>For Faculty Use:</h2><p class="note">The marks table is added automatically.</p></section>
     <div class="addrow adv"><button class="btn small addHeading">Add heading</button><span class="removed"></span></div>
   </article>
+
+  <div id="fromText" class="adv">
+    <label for="textContent">Fill from text</label>
+    <p class="note" id="textNote">Paste the whole answer from your AI chat, for a practical or a report. It works like <b>Import file</b>, without a file.</p>
+    <textarea id="textContent" aria-describedby="textNote" placeholder="Experiment 7 – Session handling&#10;Aim: To write a…&#10;Theory:&#10;…"></textarea>
+    <div><button type="button" class="btn small primary" id="useText" disabled>Use this text</button><span class="note" id="textFound" role="status"></span></div>
+  </div>
 
   <article class="sheet" id="reportSheet" hidden>
     <img class="banner" alt="TCET, Department of Artificial Intelligence and Data Science">
@@ -208,10 +217,10 @@
 
 <script src="app/template.js?v=0f3e8a2a"></script>
 <script src="app/fonts.js?v=9303c55b"></script>
-<script src="app/docx.js?v=d5b178f5"></script>
+<script src="app/docx.js?v=460c7e07"></script>
 <script src="app/preview.js?v=4bc9edf9"></script>
 <script src="app/pdf.js?v=e41e506c"></script>
-<script src="app/parse.js?v=ce67bb79"></script>
-<script src="app/app.js?v=ee96c4ca"></script>
+<script src="app/parse.js?v=1c618303"></script>
+<script src="app/app.js?v=1e5a2e38"></script>
 </body>
 </html>

@@ -32,6 +32,8 @@ Paste [ai-prompt.txt](ai-prompt.txt) into a new AI chat first. After that, ask f
 
 **Import file** does the same with a `.txt` or `.md` file: ask the chat for a file, then choose it or drop it on the page. The app sees by itself whether it is a practical or a report. The file fills the open document if that is empty or has the same number or title. Otherwise it gets a new one, so nothing you wrote is replaced. Several files can be chosen at once.
 
+In Advanced mode, the **Fill from text** box at the top of the page does the same without a file: paste the whole answer there and press **Use this text**.
+
 ## Fewer pages
 
 **Fewer pages** is on by default (on a phone, tap *Layout* to find it). It always:

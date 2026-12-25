@@ -98,12 +98,18 @@ body.both #preview { grid-area: 2 / 2; align-self: start; position: sticky; top:
 .sheet .no { width: 62px; text-align: center; }
 .sheet select { font-weight: 700; padding: 2px 4px; }
 .note, .check { font: 400 13px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--muted); margin: 0 0 6px; }
+.note.next { margin-top: 10px; }
 .titleblock .note { display: block; margin-top: 10px; text-align: center; }
 .titleblock .note input { width: 280px; margin-left: 6px; }
 .sheet .note input { font: inherit; color: var(--ink); }
 .note code { font-family: Consolas, monospace; background: var(--desk); padding: 0 4px; border-radius: 3px; }
 .addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 18px; }
 .addrow .note { margin: 0; }
+#fromText { margin-bottom: 26px; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--tint); font-family: var(--ui); }
+#fromText label { font-weight: 700; font-size: 15px; }
+.sheet #fromText textarea { height: 120px; margin: 0 0 10px; overflow: auto; resize: vertical; background: #fff; font: 13px/1.45 Consolas, monospace; }
+#fromText div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#fromText div .note { flex: 1 1 200px; margin: 0; }
 .removed { display: flex; flex-wrap: wrap; gap: 6px; }
 .removed:empty { display: none; }
 .removed .btn.small { border-style: dashed; margin: 0; }

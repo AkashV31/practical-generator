@@ -42,7 +42,8 @@ Experiment <number> – <title>
 Aim: <one or two sentences on this line>
 
 Learning Objective:
-<one per line>
+<optional: one plain sentence, only if I ask for it>
+- <one point per line>
 
 Tools:
 <software and hardware used>
@@ -82,7 +83,7 @@ Notes for a practical:
 - If I give no number, write "Title: <title>" as the first line instead of the Experiment line.
 - Leave out Output. I add it myself.
 - Leave out Conclusion too, unless I ask for it. Then write "Conclusion:" on its own line after Course Outcomes, with 2 to 4 sentences below it.
-- Sub-headings, sub-points and tables go only under Tools, Theory and Applications. Under the other headings write plain lines, one item on each.
+- Sub-headings, sub-points and tables go only under Tools, Theory and Applications. Under the other headings write one item on each line.
 - If I ask for an extra heading, write it on its own line as "# Heading name". Sub-headings, sub-points and tables work there too.
 - Leave out a heading if it does not apply.
 

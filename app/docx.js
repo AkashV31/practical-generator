@@ -106,6 +106,8 @@
   // The college headings that can hold pictures. In all but the output, "[image 1]" in the text says where each goes.
   const PICTURE_PARTS = ['objective', 'tools', 'theory', 'applications', 'procedure', 'output', 'result', 'lo', 'co', 'conclusion', 'viva'];
   const picturesOf = (d, part) => (part === 'theory' ? d.theoryImages : part === 'output' ? d.images : (d.pics || {})[part]) || [];
+  // What is typed under a heading of a practical. The learning objective has a second box, for text without bullets.
+  const typedIn = (d, part) => [part === 'objective' && d.objectiveText, d[part]].filter(Boolean).join('\n');
   const isRemoved = (d, part) => (d.hidden || []).includes(part); // a college heading the user took out; its content is kept
   const lineSpaceOf = (d) => Math.min(3, Math.max(1, +d.lineSpace || 1.5)); // between the ruled lines of the conclusion
 
@@ -417,7 +419,7 @@
 
     const section = (label, body) => { startHeading(label); body(); flushLead(); gap(); };
     const filled = (s) => linesOf(s).length > 0;
-    const has = (key) => filled(d[key]) || picturesOf(d, key).length > 0;
+    const has = (key) => filled(typedIn(d, key)) || picturesOf(d, key).length > 0;
 
     // Each file is a name plus its code in two columns, or one if it is short.
     function codeFiles(list, name) {
@@ -550,8 +552,8 @@
         aim() { if (filled(d.aim)) { add(run('Aim:', { ...head, u: true }) + run(' ') + inline(linesOf(d.aim).map((l) => l.trim()).join(' '))); gap(); } },
         objective() {
           if (has('objective')) section('Learning Objective:', () => {
-            const one = linesOf(d.objective).filter((l) => !MARKER.test(l.trim())).length === 1;
-            eachLine(d.objective, picturesOf(d, 'objective'), (l) => { if (one) addText(inline(unmark(l))); else bullet(unmark(l)); });
+            linesOf(d.objectiveText).forEach((l) => addText(inline(l.trim())));
+            eachLine(d.objective, picturesOf(d, 'objective'), (l) => bullet(unmark(l)));
           });
         },
         tools() { if (has('tools')) section('Tools:', () => rich(d.tools, picturesOf(d, 'tools'))); },
@@ -734,6 +736,6 @@
     return zip(entries);
   }
 
-  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, typedIn, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);
