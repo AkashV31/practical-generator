@@ -132,8 +132,8 @@ body:not(.advanced) :is(.adv, .grip, #sheet > section > .del, #sheet > .part hea
 
 .thumbs { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
 .thumbs:empty { display: none; }
-.thumbs figure { margin: 0; width: calc(50% - 6px); border: 1px solid var(--line); border-radius: 4px; padding: 6px; }
-.thumbs figure.full { width: 100%; }
+.thumbs figure { margin: 0; min-width: 92px; border: 1px solid var(--line); border-radius: 4px; padding: 6px; }
+.thumbs figure.narrow .x { padding: 4px 5px; }
 .thumbs img { display: block; max-width: 100%; max-height: 340px; margin: 0 auto; }
 .sheet .thumbs .caption { display: block; width: 100%; margin-top: 6px; padding: 4px 7px; font: 13px "Segoe UI", system-ui, sans-serif; }
 .thumbs figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 6px; font: 13px "Segoe UI", system-ui, sans-serif; color: var(--muted); }
@@ -154,6 +154,10 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
 .fields { display: grid; gap: 10px; }
 .fields label { display: grid; grid-template-columns: 170px minmax(0, 1fr) 84px; align-items: center; gap: 10px; }
 .fields .check { display: flex; margin: 0; font-size: 14px; color: var(--ink); }
+.perrow { display: grid; grid-template-columns: 170px minmax(0, 1fr); align-items: center; gap: 10px; }
+.perrow span { display: flex; gap: 6px; }
+.perrow .btn { min-width: 44px; margin: 0; }
+.perrow [aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
 .fields select { grid-column: 2 / -1; min-width: 0; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 .fields output { color: var(--muted); text-align: right; }
 .fields input[type=range] { width: 100%; accent-color: var(--navy); }
@@ -227,8 +231,6 @@ dialog menu { display: flex; justify-content: flex-end; gap: 10px; margin: 10px 
   .file header { flex-wrap: wrap; }
   .file header .check { min-height: 0; }
   .thumbs .x, .file .x, .member .x { padding: 10px 8px; }
-  .thumbs figure { width: 100%; }
-  .thumbs figure.half { width: calc(50% - 6px); }
   .cover { grid-template-columns: 1fr; }
   dialog { width: 100vw; max-width: 100vw; padding: 16px; }
   .fields label { grid-template-columns: 1fr auto; gap: 4px 10px; }

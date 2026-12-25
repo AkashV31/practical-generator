@@ -111,6 +111,8 @@
       el.append(mark);
     }
     let picture = false;
+    const tabs = kids(kid(pr, 'tabs'), 'tab').map((t) => num(t, 'pos') / 20); // centred tab stops: captions under pictures
+    if (tabs.length) el.append('\u200B');
     const runs = [...p.children].flatMap((c) => (c.localName === 'r' ? [[c]] : c.localName === 'fldSimple' ? kids(c, 'r').map((x) => [x, attr(c, 'instr').trim().split(/\s+/)[1]]) : []));
     for (const [r, ref] of runs) {
       const drawing = kid(r, 'drawing');
@@ -131,10 +133,12 @@
       const f = kid(r, 'rPr');
       const span = make('span');
       if (ref) span.dataset.ref = ref; // a page number on the contents page
+      if (tabs.length && kid(r, 'tab')) Object.assign(span.style, { position: 'absolute', left: pt(tabs.shift()), transform: 'translateX(-50%)', whiteSpace: 'nowrap' });
       span.textContent = kids(r, 't').map((t) => t.textContent).join('');
       if (kid(f, 'b')) span.style.fontWeight = '700';
       if (kid(f, 'i')) span.style.fontStyle = 'italic';
       if (kid(f, 'u')) span.style.textDecorationLine = 'underline';
+      if (kid(f, 'spacing')) span.style.letterSpacing = pt(num(kid(f, 'spacing'), 'val') / 20); // the margin between two pictures
       if (kid(f, 'sz')) span.style.fontSize = pt(num(kid(f, 'sz'), 'val') / 2);
       el.append(span);
     }

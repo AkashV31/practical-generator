@@ -326,7 +326,10 @@
       made.push(url);
       const again = (message) => { renderImages(box, owner, key, text); changed(message); };
       const el = document.createElement('figure');
-      el.className = img.width ? (img.width > 0.6 ? 'full' : 'half') : size;
+      // The box is as wide as the picture will be, so pictures that share a row on the page do so here.
+      const share = img.width || (size === 'half' || (!img.size && list.length > 1 && Docx.isCompact(cur)) ? 0.5 : 1);
+      el.style.width = `calc(${share * 100}% - ${12 * (1 - share)}px)`; // 12px: the gap between boxes
+      el.classList.toggle('narrow', share < 0.45);
       el.innerHTML = '<img alt=""><input class="caption" placeholder="Caption, if you want one"><figcaption><span></span><button class="x size"></button><button class="x adv edit">Edit</button><button class="x cut">Crop</button><button class="x up">Move up</button><button class="x del">Remove</button></figcaption>';
       $('img', el).src = url;
       $('img', el).alt = `Picture ${i + 1}`;
@@ -446,6 +449,7 @@
     const look = () => {
       const auto = $('#picAuto').checked, share = +$('#picWidth').value, light = +$('#picLight').value;
       $('#picWidth').disabled = auto;
+      $$('.perrow button', dialog).forEach((b) => b.setAttribute('aria-pressed', !auto && share === Math.floor(100 / b.dataset.row)));
       $('#picWidthNow').textContent = auto ? 'Automatic' : `${share}%`;
       $('#picLightNow').textContent = light ? `${light}%` : 'Off';
       pic.style.width = `${share}%`;
@@ -467,6 +471,8 @@
     $('#picInvert').checked = !!img.invert;
     $('#picPart').replaceChildren(...pictureParts().map((part) => new Option(partName(part), part, false, part === here)));
     $('#picPart').onchange = places;
+    $$('.perrow button', dialog).forEach((b) => { b.onclick = () => { $('#picAuto').checked = false; $('#picWidth').value = Math.floor(100 / b.dataset.row); look(); }; });
+    $('#picAll').checked = false;
     dialog.oninput = look;
     places();
     look();
@@ -479,12 +485,13 @@
       const align = $('#picAlign').value, light = +$('#picLight').value, invert = $('#picInvert').checked;
       const next = { ...img, align: align === 'center' ? undefined : align, light, invert, width: $('#picAuto').checked ? undefined : +$('#picWidth').value / 100 };
       if (next.width) next.size = undefined;
-      const line = $('#picLine').value, part = $('#picPart').value, doc = cur;
+      const line = $('#picLine').value, part = $('#picPart').value, forAll = $('#picAll').checked, doc = cur;
       try {
         const made = light !== (img.light || 0) || invert !== !!img.invert ? await applyLook(next) : next;
         if (cur !== doc) return;
         replacePicture(img, made);
         if (line !== '') movePicture(made, part, +line);
+        if (forAll) for (const other of [...placeOf(part).list]) if (other !== made) replacePicture(other, { ...other, size: undefined, width: made.width });
         refresh('Picture changed. Undo takes it back.');
       } catch { status('Could not change this picture.'); }
     };
@@ -1146,10 +1153,14 @@
       return { part, line: first ? 0 : text ? (text[placeOf(part).key] || '').split('\n').length : placeOf(part).list.length, y: r.bottom, r };
     }
     const pics = $$('img', el);
-    if (pics.length > 1 && y > r.top && y < r.bottom) { // between pictures that share a row
-      const left = pics.filter((p) => { const b = p.getBoundingClientRect(); return b.left + b.width / 2 < x; }).length;
-      const b = pics[Math.min(left, pics.length - 1)].getBoundingClientRect();
-      return { part, line: Math.min(+line + left, +end + 1), x: left < pics.length ? b.left : b.right, r };
+    if (pics.length && y > r.top && y < r.bottom) { // beside a picture: they will share its row
+      const boxes = pics.map((p) => p.getBoundingClientRect());
+      const left = boxes.filter((b) => b.left + b.width / 2 < x).length;
+      const over = boxes.length === 1 && x > boxes[0].left + boxes[0].width * 0.3 && x < boxes[0].right - boxes[0].width * 0.3; // the middle of a lone one: above or below it
+      if (!over) {
+        const b = boxes[Math.min(left, pics.length - 1)];
+        return { part, line: Math.min(+line + left, +end + 1), x: left < pics.length ? b.left : b.right, r, row: pics };
+      }
     }
     const above = y < r.top + r.height / 2;
     return { part, line: above ? +line : +end + 1, y: above ? r.top : r.bottom, r };
@@ -1222,6 +1233,7 @@
     ghost.style.cssText = `width:${r.width}px;height:${r.height}px`;
     mark.className = 'dropmark';
     let gap, align;
+    const rowWidth = el.parentElement.offsetWidth;
     track(down, el, (e) => {
       if (!ghost.isConnected) { document.body.append(ghost, mark); document.body.classList.add('placing'); }
       ghost.style.transform = `translate(${r.left + e.clientX - down.clientX}px, ${r.top + e.clientY - down.clientY}px)`;
@@ -1242,7 +1254,14 @@
       ghost.remove(); mark.remove();
       document.body.classList.remove('placing');
       if (!ok || !gap) return;
-      const next = gap.x === undefined ? { ...img, align } : img;
+      let next = gap.x === undefined ? { ...img, align } : img;
+      const others = (gap.row || []).map((p) => [pictureOnPage(p), p.offsetWidth / p.parentElement.offsetWidth]).filter(([p]) => p && p !== img);
+      if (others.length && others.length === gap.row.length) { // new in this row: make them all fit
+        const mine = el.offsetWidth / rowWidth, all = others.reduce((sum, [, w]) => sum + w, mine);
+        const sized = (p, w) => ({ ...p, size: undefined, width: Math.max(0.1, Math.floor(100 * w / Math.max(1, all)) / 100) });
+        next = { ...sized(img, mine), align: others[0][0].align };
+        for (const [p, w] of others) replacePicture(p, sized(p, w));
+      }
       replacePicture(img, next);
       movePicture(next, gap.part, gap.line);
       refresh(`Moved to ${partName(gap.part)}. Undo takes it back.`);

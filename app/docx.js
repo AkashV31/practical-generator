@@ -20,6 +20,8 @@
   const MAX_HEIGHT = { full: 4600000, half: 3600000 };
   // "Fewer pages": sizes for pictures whose size was not picked, as [share of the text width, greatest height].
   const PICTURE_STEPS = [[1, 4600000], [0.85, 4000000], [0.7, 3400000], [0.6, 2900000], [0.485, 2500000]];
+  // Margin between pictures in twips: at least 8 pt, up to 30 pt where a row has room. Rows are 8 pt apart.
+  const PICTURE_GAP = 160, WIDEST_GAP = 600;
   const CODE_STEPS = [10, 9, 8]; // the same for code, unless its size was changed by hand
 
   // ---------- small XML helpers ----------
@@ -58,6 +60,7 @@
       (p.newPage ? '<w:pageBreakBefore/>' : '') +
       (p.num ? `<w:numPr><w:ilvl w:val="${p.level || 0}"/><w:numId w:val="${p.num}"/></w:numPr>` : '') +
       (p.border || '') +
+      (p.tabs ? `<w:tabs>${p.tabs.map((x) => `<w:tab w:val="center" w:pos="${Math.round(x)}"/>`).join('')}</w:tabs>` : '') +
       `<w:spacing ${p.before ? `w:before="${p.before}" ` : ''}w:after="${p.after}" w:line="${p.line}" w:lineRule="auto"/>` +
       (p.jc ? `<w:jc w:val="${p.jc}"/>` : '') +
       (p.alignTop ? '<w:textAlignment w:val="top"/>' : '') +
@@ -195,25 +198,49 @@
       sections++;
     }
 
-    // A row of pictures, with the captions of those that have one in a line below it.
-    function addPictures(runs, row, after, jc = 'center') {
-      const labels = row.filter((img) => (img.caption || '').trim()).map((img) => `Fig. ${++figures}: ${img.caption.trim()}`);
-      add(runs, { jc, after: labels.length ? 20 : after, alignTop: true, keepNext: labels.length > 0 });
-      if (labels.length) add(run(labels.join('      '), { sz: Math.max(6, textSize - 1) * 2 }), { jc, after });
+    // Adds one row of pictures, [{ img, cx, cy }], with the captions of those that have one in a line below it.
+    const sides = ['left', 'center', 'right'], sideOf = (r) => sides.indexOf(r.img.align || 'center');
+    function addRow(row, last) {
+      const n = row.length, width = textWidth - 20; // 1 pt to spare, so that Word never wraps the row
+      const twips = row.reduce((sum, r) => sum + r.cx, 0) / EMU_PER_TWIP;
+      // Sizes picked by hand may fill the whole width. The margins then come out of the pictures.
+      const k = n > 1 ? Math.min(1, (width - PICTURE_GAP * (n - 1)) / twips) : 1;
+      const free = width - twips * k;
+      const mixed = row.some((r) => sideOf(r) !== sideOf(row[0]));
+      if (mixed) row = [...row].sort((a, b) => sideOf(a) - sideOf(b));
+      // The free width is shared evenly between and around the pictures. If they are on different sides, it all goes between.
+      const gap = mixed ? free / (n - 1) : Math.min(WIDEST_GAP, Math.max(PICTURE_GAP, free / (n + 1)));
+      const space = `<w:r><w:rPr><w:spacing w:val="${Math.max(0, Math.floor(gap - textSize * 5))}"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>`; // a space is a quarter of the text size wide
+      const runs = row.map((r) => pictureRun(images.push(r.img), { cx: Math.floor(r.cx * k), cy: Math.floor(r.cy * k) }, d.clearWhite)).join(space);
+      const jc = mixed ? 'left' : sides[sideOf(row[0])], after = !last ? PICTURE_GAP : compact ? 60 : 100;
+      const labels = row.map((r) => ((r.img.caption || '').trim() ? `Fig. ${++figures}: ${r.img.caption.trim()}` : ''));
+      const any = labels.some(Boolean), sz = Math.max(6, textSize - 1) * 2;
+      add(runs, { jc, after: any ? 20 : after, alignTop: true, keepNext: any });
+      if (!any) return;
+      // Each caption goes under the middle of its picture, if all are short enough for that.
+      const wide = row.map((r) => r.cx * k / EMU_PER_TWIP), total = wide.reduce((a, b) => a + b, 0) + gap * (n - 1);
+      let x = { left: 0, center: (textWidth - total) / 2, right: textWidth - total }[jc];
+      const middles = wide.map((w) => { const at = x + w / 2; x += w + gap; return at; });
+      const fits = n > 1 && labels.every((l, i) => l.length * sz / 2 * 0.5 * 20 < wide[i]);
+      if (fits) {
+        const shown = labels.flatMap((l, i) => (l ? [i] : []));
+        add(shown.map((i) => run(labels[i], { sz }).replace('<w:t ', '<w:tab/><w:t ')).join(''), { jc: 'left', after, tabs: shown.map((i) => middles[i]) });
+      } else add(run(labels.filter(Boolean).join('      '), { sz }), { jc: mixed ? 'center' : jc, after });
     }
 
     // As many pictures per row as fit. A picked size is kept; the others follow the current step.
     function packImages(list) {
-      const space = 12700 * textSize / 4 + 6350, width = textWidth * EMU_PER_TWIP;
+      const space = PICTURE_GAP * EMU_PER_TWIP, width = textWidth * EMU_PER_TWIP;
+      before = Math.max(before, 60);
       const [share, tallest] = PICTURE_STEPS[step.picture || 0];
-      let row = '', used = 0, inRow = [], side;
-      const flush = () => {
-        if (row) { if (part === 'output') span = [list.indexOf(inRow[0]), list.indexOf(inRow[inRow.length - 1])]; addPictures(row, inRow, compact ? 60 : 100, side); }
-        row = ''; used = 0; inRow = [];
-      };
       const page = (geo.h - geo.top - geo.bottom) * EMU_PER_TWIP * 0.93; // the tallest a picture sized by hand can be
+      let row = [], used = 0; // [{ img, cx, cy }] and their widths together
+      const flush = (last) => {
+        if (part === 'output') span = [list.indexOf(row[0].img), list.indexOf(row[row.length - 1].img)];
+        addRow(row, last);
+        row = []; used = 0;
+      };
       for (const img of list) {
-        images.push(img);
         let size;
         if (img.width) {
           const k = Math.min(width * Math.min(1, img.width) / img.w, page / img.h);
@@ -224,28 +251,23 @@
           const k = Math.min(width * (several ? Math.min(share, 0.485) : share) / img.w, (several ? Math.min(tallest, MAX_HEIGHT.half) : tallest) / img.h, 9525); // 9525: actual size, never blown up
           size = { cx: Math.round(img.w * k), cy: Math.round(img.h * k) };
         }
-        if (row && (used + space + size.cx > width || side !== (img.align || 'center'))) flush();
-        side = img.align || 'center';
-        row += (row ? run(' ') : '') + pictureRun(images.length, size, d.clearWhite);
-        used += (used ? space : 0) + size.cx;
-        inRow.push(img);
+        const byHand = img.width && row.every((r) => r.img.width);
+        if (row.length && used + size.cx + (byHand ? 0 : space * row.length) > width * (byHand ? 1.001 : 1)) flush();
+        row.push({ img, ...size });
+        used += size.cx;
       }
-      flush();
+      if (row.length) flush(true);
     }
 
     function placeImages(list) {
       if (compact) { packImages(list); return; }
       if (list.some((img) => img.width || img.align)) { packImages(list.map((img) => (img.width ? img : { ...img, size: effectiveSize(img, list) }))); return; }
-      const pics = list.map((img) => {
-        images.push(img);
-        const size = effectiveSize(img, list);
-        return { size, xml: pictureRun(images.length, fit(img, size, textWidth), d.clearWhite) };
-      });
-      for (let i = 0; i < pics.length; i++) {
-        const pair = pics[i].size === 'half' && pics[i + 1] && pics[i + 1].size === 'half';
-        const row = list.slice(i, i + (pair ? 2 : 1));
-        if (part === 'output') span = [i, i + row.length - 1];
-        addPictures(pics[i].xml + (pair ? run(' ') + pics[++i].xml : ''), row, 100);
+      const pics = list.map((img) => { const size = effectiveSize(img, list); return { img, size, ...fit(img, size, textWidth) }; });
+      for (let i = 0; i < pics.length;) {
+        const n = pics[i].size === 'half' && pics[i + 1] && pics[i + 1].size === 'half' ? 2 : 1;
+        if (part === 'output') span = [i, i + n - 1];
+        addRow(pics.slice(i, i + n), i + n === pics.length);
+        i += n;
       }
     }
 
@@ -279,7 +301,8 @@
       for (;;) {
         const img = pics[m[1] - 1];
         if (img && !used.has(img)) { used.add(img); group.push(compact || img.width ? img : { ...img, size: img.size || 'full' }); }
-        m = compact && (lines[i + 1] || '').trim().match(MARKER); // markers on consecutive lines share rows
+        m = (lines[i + 1] || '').trim().match(MARKER); // markers on consecutive lines share rows
+        if (m && !compact && !(img && img.width && (pics[m[1] - 1] || {}).width)) m = null; // without "Fewer pages", only if sized by hand
         if (!m) break;
         i++;
       }
