@@ -9,6 +9,15 @@
     practical: { w: 12240, h: 15840, top: 1440, right: 1041, bottom: 993, left: 993, header: 144, footer: 720, colRight: 758 },
     report: { w: 11909, h: 16834, top: 1872, right: 1181, bottom: 1037, left: 1181, header: 230, footer: 432, colRight: 1181 },
   };
+  // "Visually clean": narrower margins, and the college banner in its own shape across the text, a quarter inch down. The space for
+  // text is a little lower than in the usual pages but wider. `banner` is its distance from the top of the page.
+  const CLEAN_PAGES = {
+    practical: { w: 12240, h: 15840, top: 2090, right: 720, bottom: 580, left: 720, header: 144, footer: 120, colRight: 720, banner: 360 },
+    report: { w: 11909, h: 16834, top: 2050, right: 900, bottom: 1037, left: 900, header: 230, footer: 432, colRight: 900, banner: 360 },
+  };
+  // Word keeps text above the footer, which is an empty line in practicals, so that has to fit in the bottom margin.
+  const BANNER_SHAPE = 2394 / 362; // width / height of the picture; the college template squeezes it
+  const sheetOf = (d) => (d.clean ? CLEAN_PAGES : PAGES)[kindOf(d)];
   const FOOTER = 'Department of Artificial Intelligence & Data Science  |  TCET';
   const SHORT_FILE = 6; // lines; these stay in one column and are never split across pages
   // Point sizes in the college format. Each practical or report can override them.
@@ -23,7 +32,7 @@
   // Margin between pictures in twips: at least 8 pt, up to 30 pt where a row has room. Rows are 8 pt apart.
   const PICTURE_GAP = 160, WIDEST_GAP = 600;
   const CODE_STEPS = [10, 9, 8]; // the same for code, unless its size was changed by hand
-  const GAP_STEPS = [100, 60]; // twips between the headings of a practical
+  const GAP_STEPS = [100, 60], CLEAN_GAPS = [170, 100, 60]; // twips between the headings of a practical
   const RULE_STEPS = [1.5, 1.25]; // between the ruled lines of the conclusion, unless changed by hand
 
   // ---------- small XML helpers ----------
@@ -88,6 +97,8 @@
   const effectiveSize = (img, list) => img.size || (list.length === 1 ? 'full' : 'half');
 
   const isCompact = (d) => d.compact !== false;
+  // "Visually clean": how far spacing may open up to fill the pages, at step.loose = 1. Sizes set by hand are kept.
+  const LOOSEST = { line: 1.3, code: 1.2, after: 80, itemAfter: 40, before: 220, marks: 1.4, rules: 4 / 3 };
   // With "Fewer pages", text starts on the line of its heading. Practicals do so unless told not to, reports only if asked.
   const besideOf = (d) => d.beside ?? kindOf(d) === 'practical';
 
@@ -124,7 +135,7 @@
     if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
     if (practical && !isRemoved(d, 'faculty')) out.marks = [1, 0.55]; // row height of the faculty marks table
     if (practical && isRuled(d) && lineSpaceOf(d) === RULE_STEPS[0]) out.rules = RULE_STEPS;
-    if (practical) out.gap = GAP_STEPS;
+    if (practical) out.gap = d.clean ? CLEAN_GAPS : GAP_STEPS;
     return out;
   }
 
@@ -165,12 +176,13 @@
   // ---------- document ----------
 
   // `pageOf` (bookmark -> page number) fills in a report's contents page; the preview works it out.
-  // `step` holds one value for each of fitChoices(d).
+  // `step` holds one value for each of fitChoices(d). For "Visually clean" it also has `loose`, from 0 to 1,
+  // and `extra`: the twips to add above single blocks, by their place in the document.
   function buildDocument(d, tpl, pageOf = {}, step = {}) {
     const report = kindOf(d) === 'report';
     const compact = isCompact(d);
     const beside = compact && besideOf(d);
-    const geo = PAGES[kindOf(d)];
+    const geo = sheetOf(d);
     const textWidth = geo.w - geo.left - geo.right;
     const blocks = [];
     const from = []; // the part of the form each block comes from, for the preview
@@ -184,6 +196,7 @@
     const tableFill = !report ? 'D9EAF7' : d.layout === 'pbl' ? 'F0F0F0' : 'D9E2F3';
     const { titleSize, headSize, subSize = headSize, textSize, codeSize: fullCode } = sizesOf(d);
     const codeSize = step.codeSize || fullCode;
+    const loosen = (k) => 1 + (LOOSEST[k] - 1) * (step.loose || 0);
     const head = { b: true, sz: headSize * 2 };
 
     const push = (b) => { blocks.push(b); from.push({ part, line: span[0], end: span[1] }); };
@@ -386,7 +399,7 @@
           const code = [], first = nos[i];
           while (++i < lines.length && !/^\s*(```|~~~)/.test(lines[i])) code.push(lines[i]);
           span = [first, nos[Math.min(i, nos.length - 1)]];
-          code.forEach((l) => add(run(l.replace(/\t/g, '    '), { sz: codeSize * 2 }), { jc: '', markSize: codeSize * 2 }));
+          code.forEach((l) => add(run(l.replace(/\t/g, '    '), { sz: codeSize * 2 }), { code: true, jc: '', markSize: codeSize * 2 }));
           if (report && code.length) before = 120;
           continue;
         }
@@ -432,13 +445,23 @@
         while (code.length && !code[code.length - 1]) code.pop();
         const oneCol = f.oneCol || code.length <= SHORT_FILE;
         if (!oneCol) endSection(1);
-        code.forEach((l, n) => add(l ? run(l, { sz: codeSize * 2 }) : '', { jc: '', markSize: codeSize * 2, keepNext: code.length <= SHORT_FILE && n < code.length - 1 }));
+        code.forEach((l, n) => add(l ? run(l, { sz: codeSize * 2 }) : '', { code: true, jc: '', markSize: codeSize * 2, keepNext: code.length <= SHORT_FILE && n < code.length - 1 }));
         if (!oneCol) endSection(2);
         gap();
       });
     }
 
     if (report) reportBody(); else practicalBody();
+    if (step.loose) blocks.forEach((b, i) => {
+      if (typeof b === 'string' || ['cover', 'contents'].includes(from[i].part)) return;
+      if (b.before) b.before += Math.round(LOOSEST.before * step.loose);
+      if (b.code) b.line = Math.round(b.line * loosen('code'));
+      else if (b.runs && b.line < 300 && !b.runs.includes('<w:drawing>') && from[i].part !== 'title') {
+        b.line = Math.round(b.line * loosen('line'));
+        b.after += Math.round((b.num ? LOOSEST.itemAfter : LOOSEST.after) * step.loose);
+      }
+    });
+    for (const [i, more] of Object.entries(step.extra || {})) blocks[i].before += more;
 
     const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + tpl.documentTag + '<w:body>' +
       blocks.map((b) => (typeof b === 'string' ? b : paraXml(b))).join('') +
@@ -583,7 +606,7 @@
         conclusion() { // typed, or ruled lines for handwriting
           if (has('conclusion')) { section('Conclusion:', () => rich(d.conclusion, picturesOf(d, 'conclusion'))); return; }
           const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
-          const ruled = { line: Math.round((step.rules || lineSpaceOf(d)) * 240), keepNext: true };
+          const ruled = { line: Math.round((step.rules || lineSpaceOf(d)) * (lineSpaceOf(d) === RULE_STEPS[0] ? loosen('rules') : 1) * 240), keepNext: true };
           heading('Conclusion:', '', { line: Math.max(360, ruled.line) });
           if (!isBeside()) blank(ruled); // otherwise writing starts beside the heading
           blank({ ...ruled, border: `<w:pBdr>${rule('top')}${rule('bottom')}</w:pBdr>` });
@@ -603,7 +626,12 @@
           heading('For Faculty Use:', '', { jc: '' });
           blank({ jc: '', markSize: compact ? 8 : 16, keepNext: true });
           // keepNext in the first row stops the table splitting across two pages
-          push(tpl.facultyTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc').replace(/(<w:trHeight [^>]*w:val=")(\d+)/g, (_, a, h) => a + Math.round(h * (step.marks || 1))));
+          let marksTable = tpl.facultyTable;
+          if (d.clean) { // as wide as the text
+            const k = textWidth / marksTable.match(/<w:tblW w:w="(\d+)"/)[1];
+            marksTable = marksTable.replace(/(<w:(?:tblW|gridCol|tcW) w:w=")(\d+)/g, (_, a, w) => a + Math.round(w * k)).replace(/(<w:tblInd w:w=")-?\d+/, '$10');
+          }
+          push(marksTable.replace(/<w:pPr><w:jc/g, '<w:pPr><w:keepNext/><w:jc').replace(/(<w:trHeight [^>]*w:val=")(\d+)/g, (_, a, h) => a + Math.round(h * (step.marks || 1) * loosen('marks'))));
           blank(compact ? { markSize: 2 } : {}); // Word needs a paragraph after a table; it must not start a page of its own
           gap();
         },
@@ -631,8 +659,15 @@
 
   // Reports use the same banner and watermark as practicals, at the sizes in the sample report.
   function headerXml(d, tpl) {
-    const xml = tpl.text['word/header.xml'];
-    if (kindOf(d) === 'practical') return xml;
+    let xml = tpl.text['word/header.xml'];
+    const report = kindOf(d) === 'report';
+    if (d.clean) {
+      const g = sheetOf(d), width = (g.w - g.left - g.right) * EMU_PER_TWIP;
+      xml = xml.replace(/<wp:positionH[\s\S]*?<\/wp:positionV>/, `<wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${g.banner * EMU_PER_TWIP}</wp:posOffset></wp:positionV>`)
+        .replace(/(<(?:wp:extent|a:ext)) cx="\d+" cy="\d+"/g, `$1 cx="${width}" cy="${Math.round(width / BANNER_SHAPE)}"`);
+      return report ? xml.replace(/width:[\d.]+pt;height:[\d.]+pt/, 'width:274.75pt;height:307.95pt') : xml;
+    }
+    if (!report) return xml;
     return xml.replace(/<wp:positionH[\s\S]*?<\/wp:positionV>/, '<wp:positionH relativeFrom="column"><wp:posOffset>-445135</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>160020</wp:posOffset></wp:positionV>')
       .replace(/(<(?:wp:extent|a:ext)) cx="\d+" cy="\d+"/g, '$1 cx="6968490" cy="873125"')
       .replace(/width:[\d.]+pt;height:[\d.]+pt/, 'width:274.75pt;height:307.95pt');
@@ -641,7 +676,7 @@
   function footerXml(d, tpl) {
     const xml = tpl.text['word/footer.xml'];
     if (kindOf(d) === 'practical') return xml;
-    const g = PAGES.report;
+    const g = sheetOf(d);
     const small = (t) => `<w:r><w:rPr><w:color w:val="464646"/><w:sz w:val="16"/></w:rPr>${t}</w:r>`;
     return xml.replace(/<w:p [\s\S]*<\/w:p>/, '<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="3" w:color="A6A6A6"/></w:pBdr>' +
       `<w:tabs><w:tab w:val="right" w:pos="${g.w - g.left - g.right}"/></w:tabs><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:sz w:val="16"/></w:rPr></w:pPr>` +

@@ -20,7 +20,7 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 
 Turn on **Advanced mode** beside **Fewer pages** (on a phone, under **Layout**) to see the controls below. Turning it off only hides them; the document stays as you made it.
 
-**Edit** under a picture, or a click on it in the preview, opens a window to set its size, its side of the page and its place under any heading, to make it lighter so that it needs less ink, and to invert its colours for screenshots of dark terminals. With a mouse, pictures can also be dragged to another place on the pages, and resized by the dot at their corner. Pictures that fit next to each other share a row: two at 50%, three at 33% and so on, or drop one beside another on the page. Pictures go between lines of text; text does not flow around them.
+**Edit** under a picture, or a click on it in the preview, opens a window to set its size, its side of the page and its place under any heading, to sharpen a slightly blurry or small screenshot, to make it lighter so that it needs less ink, and to invert its colours for screenshots of dark terminals. With a mouse, pictures can also be dragged to another place on the pages, and resized by the dot at their corner. Pictures that fit next to each other share a row: two at 50%, three at 33% and so on, or drop one beside another on the page. Pictures go between lines of text; text does not flow around them.
 
 **Add heading** gives a practical a heading of your own, with text, tables, pictures and code. Drag the dots beside any heading to move it; the page folds down to its headings while you drag. The arrow keys work on the dots too. **Remove** takes any heading out. A college heading keeps what was in it, and **Bring back** beside **Add heading** returns it. A new practical starts with the same headings in the same order. Reports work the same way.
 
@@ -44,6 +44,8 @@ In Advanced mode, the **Fill from text** box at the top of the page does the sam
 And only when it saves a page, no more than needed: smaller pictures, code down to 8 pt, a lower marks table, and ruled lines and headings closer together. Your text and heading sizes, and pictures you sized yourself, are never changed. The line above the preview says how many pages it saved and what was made smaller.
 
 Turn it off for the roomier college look.
+
+**Visually clean** spreads the document out so that its pages look full, down to the last one. It opens up the lines, the gaps between headings, the ruled lines and the marks table evenly, without adding pages. The page margins are narrower, and the college header, which the template squeezes, is printed in its true shape across the text. Text sizes, pictures and a line spacing you set yourself stay as they are. It works with **Fewer pages** on or off: with both on, the app first finds the fewest pages and then fills them. If the last page has only a few lines on it, the spacing stops before it looks stretched, so that page may keep some empty space.
 
 ## Put it on GitHub Pages
 

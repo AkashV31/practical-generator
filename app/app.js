@@ -29,7 +29,7 @@
   // ---------- new practicals and reports ----------
   // They start with the subject, team, headings and text sizes of the one that was open.
   const createPractical = (from = {}) => ({
-    id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), beside: isReport(from) || Docx.besideOf(from), below: [...(from.below || [])], subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
+    id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), clean: !!from.clean, beside: isReport(from) || Docx.besideOf(from), below: [...(from.below || [])], subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
     files: [{ name: '', code: '' }], images: [], theoryImages: [], stripBlank: true, clearWhite: false, lines: 4,
     lineSpace: Docx.lineSpaceOf(from), order: from.order && [...from.order], hidden: [...(from.hidden || [])], extra: (from.extra || []).map((s) => ({ ...section(s.name), id: s.id, below: s.below })), // the same headings, empty
   });
@@ -53,7 +53,7 @@
     return { layout, reportType, numbered, newPages, sections: sections.map(section), ...Docx.defaultSizes({ kind: 'report', layout }) };
   };
   function createReport(from = {}) {
-    const r = { id: newId(), kind: 'report', updated: Date.now(), compact: Docx.isCompact(from), beside: isReport(from) && Docx.besideOf(from), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
+    const r = { id: newId(), kind: 'report', updated: Date.now(), compact: Docx.isCompact(from), clean: !!from.clean, beside: isReport(from) && Docx.besideOf(from), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
     for (const k of ['className', 'group', 'faculty', 'year']) r[k] = from[k] || '';
     r.members = (from.members || [{ roll: '', name: '' }]).map((m) => ({ ...m }));
     return r;
@@ -402,28 +402,66 @@
   // Takes "[image n]" out of a text and renumbers the later ones.
   const withoutMarker = (text, n) => text.replace(/^\[image (\d+)\]\n?/gim, (m, k) => (+k === n ? '' : +k > n ? m.replace(k, k - 1) : m));
 
-  // Draws a picture again, inverted or lighter if asked. The one it came from is kept in `orig`, so both can be taken back.
+  // Draws a picture again, sharper, inverted or lighter if asked. The one it came from is kept in `orig`, so all can be taken back.
   async function applyLook(img) {
     const { orig, ...rest } = img, base = orig || { bytes: img.bytes, mime: img.mime, w: img.w, h: img.h };
-    if (!img.invert && !img.light) return { ...rest, ...base };
+    if (!img.invert && !img.light && !img.sharp) return { ...rest, ...base };
+    // Small pictures are drawn twice as large before sharpening, so that their edges come out smooth.
+    const scale = img.sharp && base.w * base.h < 1.2e6 ? 2 : 1;
     const cut = await redraw(base, 0, 0, base.w, base.h, (g) => {
+      if (img.sharp) sharpen(g, scale, img.sharp / 100);
       if (img.invert) { g.globalCompositeOperation = 'difference'; g.fillRect(0, 0, base.w, base.h); }
       g.globalCompositeOperation = 'source-over';
       g.globalAlpha = (img.light || 0) / 100;
       g.fillRect(0, 0, base.w, base.h);
-    });
+    }, scale);
     return { ...rest, ...cut, orig: base };
   }
-  // A part of a picture as a new one. `paint` can draw over it, on white.
-  async function redraw({ bytes, mime }, x, y, w, h, paint) {
+  // Makes blurry edges steeper: adds the difference from a blurred copy. The result may go only a little beyond the
+  // darkest and lightest points nearby, which keeps bright rims away but still darkens thin, faint letters.
+  function sharpen(g, r, strength) {
+    const { width: w, height: h } = g.canvas, px = g.getImageData(0, 0, w, h), n = w * h;
+    const soft = new Float32Array(n), least = new Uint8Array(n), most = new Uint8Array(n), row = new Float32Array(Math.max(w, h));
+    const each = (fn) => { for (let y = 0; y < h; y++) fn(y * w, 1, w); for (let x = 0; x < w; x++) fn(x, w, h); };
+    const blur = (at, step, len) => {
+      for (let i = 0; i < len; i++) row[i] = soft[at + i * step];
+      let sum = row[0] * (r + 1);
+      for (let i = 1; i <= r; i++) sum += row[Math.min(i, len - 1)];
+      for (let i = 0; i < len; i++) {
+        soft[at + i * step] = sum / (2 * r + 1);
+        sum += row[Math.min(i + r + 1, len - 1)] - row[Math.max(i - r, 0)];
+      }
+    };
+    const spread = (a, more) => (at, step, len) => {
+      for (let i = 0; i < len; i++) row[i] = a[at + i * step];
+      for (let i = 0; i < len; i++) {
+        let v = row[i];
+        for (let k = Math.max(0, i - r); k <= i + r && k < len; k++) if (more ? row[k] > v : row[k] < v) v = row[k];
+        a[at + i * step] = v;
+      }
+    };
+    for (let c = 0; c < 3; c++) {
+      for (let i = 0; i < n; i++) soft[i] = least[i] = most[i] = px.data[i * 4 + c];
+      each(blur); each(blur); each(spread(least, false)); each(spread(most, true));
+      for (let i = 0; i < n; i++) {
+        const v = px.data[i * 4 + c], over = (most[i] - least[i]) * 0.5 * strength;
+        px.data[i * 4 + c] = Math.max(least[i] - over, Math.min(most[i] + over, v + (v - soft[i]) * 4 * strength));
+      }
+    }
+    g.putImageData(px, 0, 0);
+  }
+  // A part of a picture as a new one. `paint` can draw over it, on white. `scale` gives it more pixels for the same size.
+  async function redraw({ bytes, mime }, x, y, w, h, paint, scale = 1) {
     const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
     try {
       const pic = new Image();
       pic.src = url;
       await pic.decode();
       const c = document.createElement('canvas');
-      c.width = w; c.height = h;
+      c.width = w * scale; c.height = h * scale;
       const g = c.getContext('2d');
+      g.scale(scale, scale);
+      g.imageSmoothingQuality = 'high';
       g.fillStyle = '#fff';
       if (paint) g.fillRect(0, 0, w, h);
       g.drawImage(pic, x, y, w, h, 0, 0, w, h);
@@ -483,16 +521,26 @@
   // ---------- the window to edit a picture ----------
   function editPicture(img) {
     const dialog = $('#editPic'), pic = $('img', dialog), base = img.orig || img;
-    const url = URL.createObjectURL(new Blob([base.bytes], { type: base.mime }));
+    let url = URL.createObjectURL(new Blob([base.bytes], { type: base.mime }));
     const here = partWith(img);
     const onPage = $$('#pages .dp img').find((i) => Preview.bytesIn(i) === img.bytes);
     const usual = onPage ? onPage.offsetWidth / onPage.parentElement.offsetWidth : { full: 1, half: 0.485 }[img.size] || Math.min(1, img.w / 660);
+    // Sharpening is shown on the picture itself; the rest of its look is only styled here, and drawn after "Done".
+    let shownSharp = 0, sharpening;
+    const showSharp = async (sharp) => {
+      const made = await applyLook({ ...base, sharp }).catch(() => null);
+      if (!made || sharp !== shownSharp || !dialog.open) return;
+      URL.revokeObjectURL(url);
+      pic.src = url = URL.createObjectURL(new Blob([made.bytes], { type: made.mime }));
+    };
     const look = () => {
-      const auto = $('#picAuto').checked, share = +$('#picWidth').value, light = +$('#picLight').value;
+      const auto = $('#picAuto').checked, share = +$('#picWidth').value, light = +$('#picLight').value, sharp = +$('#picSharp').value;
       $('#picWidth').disabled = auto;
       $$('.perrow button', dialog).forEach((b) => b.setAttribute('aria-pressed', !auto && share === Math.floor(100 / b.dataset.row)));
       $('#picWidthNow').textContent = auto ? 'Automatic' : `${share}%`;
       $('#picLightNow').textContent = light ? `${light}%` : 'Off';
+      $('#picSharpNow').textContent = sharp ? `${sharp}%` : 'Off';
+      if (sharp !== shownSharp) { shownSharp = sharp; clearTimeout(sharpening); sharpening = setTimeout(showSharp, 120, sharp); }
       pic.style.width = `${share}%`;
       pic.style.filter = $('#picInvert').checked ? 'invert(1)' : '';
       pic.style.opacity = 1 - light / 100;
@@ -509,6 +557,7 @@
     $('#picWidth').value = Math.round((img.width || usual) * 100);
     $('#picAlign').value = img.align || 'center';
     $('#picLight').value = img.light || 0;
+    $('#picSharp').value = img.sharp || 0;
     $('#picInvert').checked = !!img.invert;
     $('#picPart').replaceChildren(...pictureParts().map((part) => new Option(partName(part), part, false, part === here)));
     $('#picPart').onchange = places;
@@ -520,15 +569,16 @@
     dialog.returnValue = '';
     dialog.showModal();
     dialog.onclose = async () => {
+      clearTimeout(sharpening);
       URL.revokeObjectURL(url);
       pic.removeAttribute('src');
       if (dialog.returnValue !== 'ok') return;
-      const align = $('#picAlign').value, light = +$('#picLight').value, invert = $('#picInvert').checked;
-      const next = { ...img, align: align === 'center' ? undefined : align, light, invert, width: $('#picAuto').checked ? undefined : +$('#picWidth').value / 100 };
+      const align = $('#picAlign').value, light = +$('#picLight').value, sharp = +$('#picSharp').value, invert = $('#picInvert').checked;
+      const next = { ...img, align: align === 'center' ? undefined : align, light, sharp, invert, width: $('#picAuto').checked ? undefined : +$('#picWidth').value / 100 };
       if (next.width) next.size = undefined;
       const line = $('#picLine').value, part = $('#picPart').value, forAll = $('#picAll').checked, doc = cur;
       try {
-        const made = light !== (img.light || 0) || invert !== !!img.invert ? await applyLook(next) : next;
+        const made = light !== (img.light || 0) || sharp !== (img.sharp || 0) || invert !== !!img.invert ? await applyLook(next) : next;
         if (cur !== doc) return;
         replacePicture(img, made);
         if (line !== '') movePicture(made, part, +line);
@@ -1175,7 +1225,7 @@
       if (tab === 'both') follow();
       const { picture, codeSize, rules } = made.step;
       const smaller = [picture && 'smaller pictures', codeSize && codeSize < Docx.sizesOf(cur).codeSize && `code at ${codeSize} pt`, rules && rules < 1.5 && 'closer ruled lines'].filter(Boolean).join(' and ');
-      const say = (saved) => { $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${saved > 0 ? ` instead of ${made.count + saved}` : ''}${smaller ? `, saving space with ${smaller}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`; };
+      const say = (saved) => { $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${saved > 0 ? ` instead of ${made.count + saved}` : ''}${smaller ? `, saving space with ${smaller}` : ''}${p.clean ? `, spread out to fill ${made.count > 1 ? 'them' : 'it'}` : ''}. The PDF looks exactly like this. In Word, a few lines may move to another page. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`; };
       say(p.compact ? savedBy.get(p.id) : 0);
       // Once nothing changes for a moment, see how many pages there would be without "Fewer pages".
       if (p.compact) counting = setTimeout(async () => {

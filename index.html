@@ -71,6 +71,7 @@
     </div>
     <div class="sizes" id="sizes" role="group" aria-label="Layout">
       <label class="switch" title="Closes gaps and puts pictures side by side. Pictures, code and the marks table shrink only when that saves a page."><input type="checkbox" data-k="compact"> Fewer pages</label>
+      <label class="switch" title="Narrower margins, the header in its true shape, and lines and gaps opened up evenly so that the text fills its pages down to the last one."><input type="checkbox" data-k="clean"> Visually clean</label>
       <label class="switch" id="besideBox" title="Text starts on the same line as its heading. Turn this off to start it on the line below."><input type="checkbox" data-k="beside"> Text beside headings</label>
       <label class="switch" title="Edit pictures, add, move and remove headings, and change the space between the conclusion lines"><input type="checkbox" id="advanced"> Advanced mode</label>
       <details id="textSizes"><summary class="btn small">Text sizes</summary><div class="panel">
@@ -189,6 +190,7 @@
       <label>Side of the page <select id="picAlign"><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
       <label>Heading <select id="picPart"></select></label>
       <label>Place <select id="picLine"></select></label>
+      <label>Sharper, for blurry screenshots <input type="range" id="picSharp" min="0" max="100" step="10"><output id="picSharpNow"></output></label>
       <label>Lighter, to save ink <input type="range" id="picLight" min="0" max="80" step="5"><output id="picLightNow"></output></label>
       <label class="check"><input type="checkbox" id="picInvert"> Invert the colours, for dark screens such as terminals</label>
     </div>
@@ -217,10 +219,10 @@
 
 <script src="app/template.js?v=0f3e8a2a"></script>
 <script src="app/fonts.js?v=9303c55b"></script>
-<script src="app/docx.js?v=460c7e07"></script>
-<script src="app/preview.js?v=4bc9edf9"></script>
+<script src="app/docx.js?v=0716f8fb"></script>
+<script src="app/preview.js?v=ef608b7e"></script>
 <script src="app/pdf.js?v=e41e506c"></script>
 <script src="app/parse.js?v=1c618303"></script>
-<script src="app/app.js?v=1e5a2e38"></script>
+<script src="app/app.js?v=712755ee"></script>
 </body>
 </html>

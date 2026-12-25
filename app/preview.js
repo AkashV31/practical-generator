@@ -36,10 +36,10 @@
       pic.src = made.plain;
       await pic.decode();
       const c = make('canvas');
-      c.width = img.w; c.height = img.h;
+      c.width = pic.naturalWidth; c.height = pic.naturalHeight; // more than img.w after sharpening
       const g = c.getContext('2d');
-      g.drawImage(pic, 0, 0, img.w, img.h);
-      const px = g.getImageData(0, 0, img.w, img.h);
+      g.drawImage(pic, 0, 0);
+      const px = g.getImageData(0, 0, c.width, c.height);
       for (let i = 0; i < px.data.length; i += 4) if (px.data[i] === 255 && px.data[i + 1] === 255 && px.data[i + 2] === 255) px.data[i + 3] = 0;
       g.putImageData(px, 0, 0);
       made.clear = URL.createObjectURL(await new Promise((ok) => c.toBlob(ok, 'image/png')));
@@ -66,7 +66,7 @@
   }
 
   async function templateArt(d, tpl) {
-    const kind = Docx.kindOf(d);
+    const kind = Docx.kindOf(d) + (d.clean ? ' clean' : '');
     if (art[kind]) return art[kind];
     const xml = Docx.headerXml(d, tpl);
     const target = (re) => {
@@ -107,7 +107,7 @@
       mark.style.left = pt(36 * (level + 1) - 18);
       if (id === 1) mark.textContent = level ? '○' : '•';
       else { ctx.count[id] = (ctx.count[id] ?? ctx.lists[id - 2] - 1) + 1; mark.textContent = `${ctx.count[id]}.`; }
-      if (id === 1) mark.classList.add(level ? 'ring' : 'dot');
+      if (id === 1) { mark.classList.add(level ? 'ring' : 'dot'); mark.style.marginTop = pt(size * LINE * (num(spacing, 'line', 240) / 240 - 1) / 2); } // level with its text when lines are further apart
       el.append(mark);
     }
     let picture = false;
@@ -203,9 +203,12 @@
     const { left: LEFT, top: TOP, height: HEIGHT, w: PAGE_W } = geo;
     const refs = {}; // bookmark -> page number
     const pages = [];
+    const rooms = []; // for each page, the height left at its foot and the blocks that have a gap above them
     let page, y, fresh;
 
     function newPage(sec) {
+      if (page) rooms[rooms.length - 1].room = HEIGHT - y;
+      rooms.push({ room: 0, spots: [] });
       page = make('div', 'page');
       page.style.width = pt(geo.w);
       page.style.height = pt(geo.h);
@@ -279,6 +282,7 @@
         if (!fresh && y + gap + need > HEIGHT + 0.5 && need < HEIGHT) { newPage(sec); gap = 0; }
         const room = HEIGHT - y - gap;
         if (full(b) <= room + 0.5 || (b.type === 'p' && b.lines < 4) || b.whole) {
+          if (gap) rooms[rooms.length - 1].spots.push(b.i);
           y += gap;
           if (b.mark) refs[b.mark] = pages.length;
           if (b.topRule) ruleLine(y, sec.width);
@@ -313,6 +317,7 @@
           const r = { ...b, el: rest, before: 0 };
           measure(r);
           queue.unshift(r);
+          y = HEIGHT; // the page is full
           newPage(sec);
         } else y += gap + b.h;
       }
@@ -355,7 +360,8 @@
 
     newPage(sections[0]);
     for (const sec of sections) (sec.cols > 1 ? columns : flow)(sec);
-    return { pages, refs, spare: HEIGHT - y };
+    rooms[rooms.length - 1].room = HEIGHT - y;
+    return { pages, refs, rooms };
   }
 
   // Lays the document out. Returns the page elements and the page each report section starts on.
@@ -394,9 +400,12 @@
     const host = make('div', 'measure page');
     document.body.append(host);
     try {
-      const { pages, refs, spare } = layout(sections, pictures, host, geo, Docx.kindOf(d) === 'report' ? Docx.FOOTER : '');
+      const { pages, refs, rooms } = layout(sections, pictures, host, geo, Docx.kindOf(d) === 'report' ? Docx.FOOTER : '');
       for (const p of pages) p.querySelectorAll('[data-ref]').forEach((e) => { e.textContent = refs[e.dataset.ref] || ''; });
-      return { pages, refs, geo, step, size: pages.length + (spare < SPARE ? 0.5 : 0) };
+      const spare = rooms[rooms.length - 1].room;
+      const { part } = from[0]; // a report's cover keeps its look
+      if (part === 'cover') rooms[0].spots = [];
+      return { pages, refs, geo, step, rooms, spare, size: pages.length + (spare < SPARE ? 0.5 : 0) };
     } finally { host.remove(); }
   }
 
@@ -421,11 +430,43 @@
     return got;
   }
 
+  // "Visually clean": opens up the spacing as far as it goes without adding a page, then shares what is
+  // left at the foot of each page between the headings on it.
+  const MOST = 20; // pt added above one heading
+  const found = new Map(); // document id -> how far it opened up last time
+  async function fill(d, tpl, got, stale = () => false) {
+    if (!d.clean || !got) return got;
+    const enough = Math.min(SPARE, got.spare);
+    const ok = (b) => b.pages.length <= got.pages.length && b.spare >= enough;
+    // `loose` in 64 steps. Starting from the last answer for this document, most redraws need two tries.
+    const STEPS = 64;
+    let full = got, low = 0, high = STEPS + 1, n = Math.max(1, found.get(d.id) ?? STEPS);
+    for (let tries = 0; high - low > 1; tries++) {
+      if (stale()) return null;
+      const b = await build(d, tpl, { ...got.step, loose: n / STEPS });
+      const good = ok(b);
+      if (good) { full = b; low = n; } else high = n;
+      const near = n + (good ? 1 : -1);
+      n = !tries && near > low && near < high ? near : (low + high) >> 1;
+    }
+    found.set(d.id, low);
+    if (stale()) return null;
+    const extra = {};
+    for (const { room, spots } of full.rooms) {
+      const each = Math.floor(Math.min(MOST, (room - SPARE) / spots.length) * 20);
+      if (each > 0) for (const i of spots) extra[i] = each;
+    }
+    if (!Object.keys(extra).length) return full;
+    const spread = await build(d, tpl, { ...full.step, extra });
+    return ok(spread) ? spread : full;
+  }
+
   // Draws the pages into `target`. Resolves with { count, width in CSS px, step }, or null if a newer drawing has started.
   let turn = 0;
   async function render(target, d, tpl) {
     const mine = ++turn;
-    const made = await best(d, tpl, () => mine !== turn);
+    const stale = () => mine !== turn;
+    const made = await fill(d, tpl, await best(d, tpl, stale), stale);
     if (!made || mine !== turn) return null;
     const { pages, geo, step } = made;
     target.style.setProperty('--w', pt(geo.w));
@@ -442,7 +483,7 @@
   }
 
   // What the Word file needs to match the preview: page numbers for the contents page and the chosen step.
-  const plan = async (d, tpl) => { const { refs, step } = await best(d, tpl); return { refs, step }; };
+  const plan = async (d, tpl) => { const { refs, step } = await fill(d, tpl, await best(d, tpl)); return { refs, step }; };
   const count = async (d, tpl) => (await build(d, tpl, {})).pages.length; // without tightening anything
 
   root.Preview = { render, plan, count, bytesOf, jpegOf: (img) => jpegs.get(img), bytesIn: (img) => shown.get(img) };
