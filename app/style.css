@@ -62,17 +62,6 @@ main { min-width: 0; padding: 0 24px 60px; }
 .titleblock .note input { width: 280px; margin-left: 6px; }
 .sheet .note input { font: inherit; color: var(--ink); }
 .note code { font-family: Consolas, monospace; background: var(--desk); padding: 0 4px; border-radius: 3px; }
-.ai { margin: 18px 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: #f3f5fc; font: 400 14px/1.45 "Segoe UI", system-ui, sans-serif; }
-.ai summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
-.ai ol { margin: 8px 0 12px; padding-left: 22px; }
-.ai label { display: block; margin: 0 0 10px; }
-.ai textarea { display: block; width: 100%; min-height: 58px; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
-.ai select { margin-left: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
-.ai .row { display: flex; flex-wrap: wrap; gap: 8px; }
-.ai .note { margin: 8px 0 0; }
-#seePrompt { margin-top: 8px; }
-#seePrompt summary { font-weight: 400; }
-#seePrompt textarea { height: 260px !important; font: 12.5px/1.45 Consolas, monospace; }
 .addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 18px; }
 .addrow .note { margin: 0; }
 

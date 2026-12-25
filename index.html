@@ -103,22 +103,6 @@
     <div class="addrow"><button class="btn small addHeading">Add heading</button></div>
   </article>
 
-  <!-- app.js places this under the title of the open practical or report -->
-  <details class="ai" id="ai">
-    <summary>Get the content from an AI</summary>
-    <ol>
-      <li>Copy the prompt. It teaches the AI how this app wants headings, sub-headings, points, sub-points, tables and code.</li>
-      <li>Paste it into ChatGPT, Gemini, Claude or any other AI, with your topic or your own content.</li>
-      <li>Copy its whole answer and paste it here. Every section is filled in.</li>
-    </ol>
-    <label>Instructions for the AI, if you have any <textarea data-k="aiNotes" placeholder="Use Python and pandas. Explain linear regression with a small example."></textarea></label>
-    <label class="length">Length <select data-k="aiLength"><option value="short">Short, for fewer pages</option><option value="normal">Normal</option><option value="detailed">Detailed</option></select></label>
-    <div class="row"><button id="copyPrompt" class="btn primary">Copy prompt</button><button id="pasteAnswer" class="btn">Paste the answer</button></div>
-    <p class="note" id="aiNote" role="status"></p>
-    <details id="seePrompt"><summary>See the prompt</summary><textarea id="promptText" readonly aria-label="Prompt"></textarea></details>
-    <p class="note">AI can be wrong. Read the text and run the code before you submit it.</p>
-  </details>
-
   <article class="sheet" id="reportSheet" hidden>
     <img class="banner" alt="TCET, Department of Artificial Intelligence and Data Science">
     <div class="cover">
@@ -161,7 +145,6 @@
 <script src="app/preview.js"></script>
 <script src="app/pdf.js"></script>
 <script src="app/parse.js"></script>
-<script src="app/prompt.js"></script>
 <script src="app/app.js"></script>
 </body>
 </html>

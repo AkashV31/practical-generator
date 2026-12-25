@@ -13,9 +13,9 @@ Makes practicals and project reports in the TCET format, as Word or PDF. Runs en
 
 **Add heading** gives a practical a heading of your own, with text, tables, pictures and code. Drag the dots beside any heading to move it; the page folds down to its headings while you drag. The arrow keys work on the dots too. A new practical starts with the same headings in the same order. Reports work the same way.
 
-## Get the content from an AI
+## Content from an AI chat
 
-**Get the content from an AI**, under the title, copies a prompt that teaches any AI chat the notation below, with your headings in your order. Paste it into the chat with your topic or your own content, then paste the whole answer back with **Paste the answer**. Team names and roll numbers are not put in the prompt; code you have already added to a practical is.
+Paste [ai-prompt.txt](ai-prompt.txt) into a new AI chat first. After that, ask for any practical or report in the same chat, copy the code block it answers with, and put it in the app with **Paste all**.
 
 ## Fewer pages
 

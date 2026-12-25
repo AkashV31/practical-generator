@@ -1,7 +1,7 @@
 // Keeps a copy of the app on the device so it opens without internet.
 // The website is always asked first, so a new upload shows up on the next visit.
 const CACHE = 'practicals';
-const FILES = ['./', 'app/style.css', 'app/preview.css', 'app/template.js', 'app/fonts.js', 'app/docx.js', 'app/preview.js', 'app/pdf.js', 'app/parse.js', 'app/prompt.js', 'app/app.js', 'icons/icon-192.png'];
+const FILES = ['./', 'app/style.css', 'app/preview.css', 'app/template.js', 'app/fonts.js', 'app/docx.js', 'app/preview.js', 'app/pdf.js', 'app/parse.js', 'app/app.js', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

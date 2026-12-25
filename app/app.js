@@ -133,8 +133,6 @@
   }
 
   // ---------- editor ----------
-  const hasText = (p) => (isReport(p) ? p.sections.some(Docx.hasContent) : ['aim', 'objective', 'theory', 'procedure', 'result'].some((k) => (p[k] || '').trim()) || p.extra.some(Docx.hasContent));
-
   function grow(t) {
     if (t.tagName !== 'TEXTAREA' || t.closest('.file') || !t.offsetParent) return;
     t.style.height = 'auto';
@@ -143,16 +141,13 @@
 
   function show(p) {
     cur = p;
-    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p), aiLength: p.aiLength || (Docx.isCompact(p) ? 'short' : 'normal') }); // fills in what older drafts do not have
+    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p) }); // fills in what older drafts do not have
     const report = isReport(p);
     if (!report) p.extra ||= [];
     $('#kindPractical').setAttribute('aria-pressed', !report);
     $('#kindReport').setAttribute('aria-pressed', report);
     $('#new').textContent = report ? 'New report' : 'New practical';
     $$('[data-for=report]').forEach((el) => { el.hidden = !report; });
-    $(report ? '#reportSheet .cover' : '#sheet .titleblock').after($('#ai'));
-    $('#ai').open = !hasText(p); // out of the way once there is something to edit
-    $('#aiNote').textContent = '';
     setTab(tab);
     $$('[data-k]').forEach((el) => {
       const v = p[el.dataset.k];
@@ -172,7 +167,6 @@
       renderImages($('#theoryImages'), p, 'theoryImages', $('[data-k=theory]'));
     }
     renderList();
-    showPrompt();
     status('');
     if (tab === 'preview') draw();
   }
@@ -355,7 +349,7 @@
     name.value = s.name; text.value = s.text;
     addTools(text);
     addGrip(el, () => name.value.trim() || 'this section');
-    name.oninput = () => { s.name = name.value; showPrompt(); changed(); };
+    name.oninput = () => { s.name = name.value; changed(); };
     text.oninput = () => { s.text = text.value; grow(text); changed(); };
     const add = (list) => addImages(list, thumbs, s, 'images', text);
     el.addEventListener('focusin', () => { active = add; });
@@ -392,7 +386,7 @@
     const end = $$('#sheet > .addrow').pop();
     for (const key of Docx.orderOf(cur)) {
       const s = cur.extra.find((x) => x.id === key);
-      const el = s ? partElement(s, (by) => step(el, by), () => { cur.extra.splice(cur.extra.indexOf(s), 1); renderParts(); showPrompt(); changed(); }) : $(`#sheet > [data-s=${key}]`);
+      const el = s ? partElement(s, (by) => step(el, by), () => { cur.extra.splice(cur.extra.indexOf(s), 1); renderParts(); changed(); }) : $(`#sheet > [data-s=${key}]`);
       if (s) el.dataset.s = key;
       end.before(el);
     }
@@ -411,7 +405,6 @@
       renderSections();
       el = $('#sections').children[at];
     } else cur.order = now;
-    showPrompt();
     changed();
     return el;
   }
@@ -506,7 +499,6 @@
     cur[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.k === 'compact') show(cur);
     grow(el);
-    showPrompt();
     changed();
   }));
   const toPractical = (files, key) => addImages(files, $(`#${key}`), cur, key, key === 'theoryImages' ? $('[data-k=theory]') : undefined);
@@ -633,23 +625,6 @@
     show(cur);
     changed();
   });
-
-  // ---------- content from an AI ----------
-  function showPrompt() { if ($('#seePrompt').open) $('#promptText').value = Prompt.build(cur); }
-  $('#seePrompt').addEventListener('toggle', showPrompt);
-  $('#ai').addEventListener('toggle', () => grow($('[data-k=aiNotes]')));
-  $('#pasteAnswer').onclick = () => $('#openPaste').click();
-  $('#copyPrompt').onclick = async () => {
-    const prompt = Prompt.build(cur);
-    try { await navigator.clipboard.writeText(prompt); } catch { // blocked by the browser: copy it the old way
-      $('#seePrompt').open = true;
-      $('#promptText').value = prompt;
-      $('#promptText').select();
-      if (!document.execCommand('copy')) { $('#aiNote').textContent = 'Could not copy. Select the prompt below and copy it.'; return; }
-    }
-    const code = !isReport(cur) && cur.files.some((f) => f.code.trim());
-    $('#aiNote').textContent = `Prompt copied${code ? ', with your code in it' : ''}. Paste it into an AI chat${trim('title') ? '' : ' and add your topic, as there is no title here yet'}.`;
-  };
 
   // ---------- preview ----------
   let tab = 'edit';

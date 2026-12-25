@@ -27,11 +27,11 @@
   const plain = (l) => l.trim().replace(/^#{1,6}\s*/, '').replace(/\*\*|__/g, '').trim();
 
   // `own` lists the user's own headings, which win over the ones above. "# Any name" makes a new one.
-  function ownHeading(line, own, mayBeNew) {
+  function ownHeading(line, own, mayBeNew, taken) {
     const name = plain(line).replace(/^\d+[.)]\s+/, '').replace(/\s*:$/, '').trim();
     const known = name && own.find((n) => n.trim().toLowerCase() === name.toLowerCase());
     if (known) return known;
-    return mayBeNew && /^#\s+\S/.test(line) && !headingOf(line) ? name : null;
+    return mayBeNew && /^#\s+\S/.test(line) && !(headingOf(line) && !taken(headingOf(line))) ? name : null;
   }
 
   function headingOf(line) {
@@ -91,12 +91,19 @@
     const body = {};
     const extra = [];
     let key = null, fenced = false;
-    for (const line of unwrap(text, (l) => EXPERIMENT.test(plain(l)) || headingOf(l))) {
+    const lines = unwrap(text, (l) => EXPERIMENT.test(plain(l)) || headingOf(l));
+    // "# Algorithm" is a heading of its own when there is a plain "Procedure:" too, although it can mean the same.
+    const heads = (marked) => lines.filter((l) => /^\s*#/.test(l) === marked).map(headingOf).filter(Boolean);
+    const plainHeads = heads(false);
+    // With headings such as "Theory:", a line like "### Steps" is a sub-heading and does not start the procedure.
+    const subsOnly = plainHeads.length > heads(true).length;
+    const taken = (h) => plainHeads.some((o) => o.key === h.key && o.label.toLowerCase() !== h.label.toLowerCase());
+    for (const line of lines) {
       if (FENCE.test(line)) fenced = !fenced;
       else if (!fenced) {
         const exp = !key && plain(line).match(EXPERIMENT);
         if (exp) { out.expNo = exp[1]; if (exp[2]) out.title = exp[2]; continue; }
-        const mine = ownHeading(line, own, key ? key !== 'code' : !!out.title);
+        const mine = ownHeading(line, own, key ? key !== 'code' : !!out.title, taken);
         if (mine) {
           const after = key; // where a new heading goes: below the one before it
           key = `own ${extra.length}`;
@@ -104,7 +111,7 @@
           extra.push({ name: mine, key, after });
           continue;
         }
-        const h = headingOf(line);
+        const h = subsOnly && /^\s*##/.test(line) ? null : headingOf(line);
         if (h) {
           if (h.key === 'title') { if (out.title) out.expType = out.title; out.title = h.rest; key = null; continue; }
           key = h.key;
