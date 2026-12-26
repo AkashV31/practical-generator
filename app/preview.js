@@ -261,8 +261,8 @@
       b.topRule = 0; b.bottomRule = 0;
       if (!b.rules || !b.rules.length) return;
       const same = (o) => o && o.rules && o.rules.join() === b.rules.join();
-      if (b.rules.includes('top') && !same(flat[i - 1])) b.topRule = 2.5;
-      if (b.rules.includes(same(flat[i + 1]) ? 'between' : 'bottom')) b.bottomRule = 2.5;
+      if (b.rules.includes('top') && !same(flat[i - 1])) b.topRule = Docx.RULE + 1;
+      if (b.rules.includes(same(flat[i + 1]) ? 'between' : 'bottom')) b.bottomRule = Docx.RULE + 1;
     });
     const full = (b) => b.topRule + b.h + b.bottomRule;
     // the least of a block that may stand at the foot of a page, with everything it must stay with
@@ -375,7 +375,7 @@
   }
 
   // Lays the document out. Returns the page elements and the page each report section starts on.
-  async function build(d, tpl, step) {
+  async function build(d, tpl, step, shorter = 0) { // `shorter`: points taken off the height of every page
     await loadFonts();
     const { xml, images, lists, from } = Docx.buildDocument(d, tpl, {}, step);
     const pictures = await templateArt(d, tpl);
@@ -385,7 +385,7 @@
     const size = kid(body.lastElementChild, 'pgSz'), margin = kid(body.lastElementChild, 'pgMar');
     const tw = (el, n) => num(el, n) / 20;
     const geo = { w: tw(size, 'w'), h: tw(size, 'h'), left: tw(margin, 'left'), top: tw(margin, 'top'), header: tw(margin, 'header'), footer: tw(margin, 'footer') };
-    geo.height = geo.h - geo.top - tw(margin, 'bottom');
+    geo.height = geo.h - geo.top - tw(margin, 'bottom') - shorter;
 
     const sections = [];
     let blocks = [];
@@ -443,12 +443,16 @@
   // "Visually clean": opens up the spacing as far as it goes without adding a page, then shares what is
   // left at the foot of each page between the headings on it.
   const MOST = 20; // pt added above one heading
+  const SLACK = 8; // pt every page can lose without the document getting longer, because Word may move a line that only just fits
   const EMPTY = 0.14; // the share of a page that may stay empty to keep code together
   const found = new Map(); // document -> how far it opened up last time
   async function fill(d, tpl, got, stale = () => false) {
     if (!d.clean || !got) return got;
     const enough = Math.min(SPARE, got.spare);
-    const ok = (b) => b.pages.length <= got.pages.length && b.spare >= enough;
+    const fits = (b) => b.pages.length <= got.pages.length && b.spare >= enough;
+    const steady = async (b) => (await build(d, tpl, b.step, SLACK)).pages.length <= got.pages.length;
+    const wasSteady = await steady(got); // if not, there is nothing to keep
+    const ok = async (b) => fits(b) && (!wasSteady || steady(b));
     // Opens up `from`, a layout that fits. Resolves with null if a newer drawing has started.
     async function open(from) {
       // `loose` in 64 steps. Starting from the last answer for this document, most redraws need two tries.
@@ -457,7 +461,7 @@
       for (let tries = 0; high - low > 1; tries++) {
         if (stale()) return null;
         const b = await build(d, tpl, { ...from.step, loose: n / STEPS });
-        const good = ok(b);
+        const good = await ok(b);
         if (good) { full = b; low = n; } else high = n;
         const near = n + (good ? 1 : -1);
         n = !tries && near > low && near < high ? near : (low + high) >> 1;
@@ -470,13 +474,13 @@
       }
       if (!Object.keys(extra).length) return full;
       const spread = await build(d, tpl, { ...full.step, extra });
-      return ok(spread) ? spread : full;
+      return await ok(spread) ? spread : full;
     }
     let made = await open(got);
     // Short code that runs over a page edge starts on the next page instead, as long as every page still looks full.
     for (let i = 0; made && made.splits.length && i < 3; i++) {
       const from = await build(d, tpl, { ...got.step, breaks: [...(made.step.breaks || []), made.splits[0]] });
-      if (!ok(from)) break;
+      if (!await ok(from)) break;
       const kept = await open(from);
       if (!kept) return null;
       if (kept.rooms.some(({ room }, n) => room > EMPTY * kept.geo.height && room > made.rooms[n]?.room + 1)) break;

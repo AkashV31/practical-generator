@@ -34,6 +34,7 @@
   const PICTURE_GAP = 160, WIDEST_GAP = 600;
   const CODE_STEPS = [10, 9, 8]; // the same for code, unless its size was changed by hand
   const GAP_STEPS = [100, 60], CLEAN_GAPS = [170, 100, 60]; // twips between the headings of a practical
+  const RULE = 0.75; // points, how thick those lines are; preview.css has the same
   const RULE_STEPS = [1.5, 1.25]; // between the ruled lines of the conclusion, unless changed by hand
 
   // ---------- small XML helpers ----------
@@ -613,7 +614,7 @@
         co() { if (has('co')) outcomes('Course Outcomes:', 'Upon completion of the experiment, students will be able to:', 'CO', d.co, picturesOf(d, 'co')); },
         conclusion() { // typed, or ruled lines for handwriting
           if (has('conclusion')) { section('Conclusion:', () => rich(d.conclusion, picturesOf(d, 'conclusion'))); return; }
-          const rule = (n) => `<w:${n} w:val="single" w:sz="12" w:space="1" w:color="auto"/>`;
+          const rule = (n) => `<w:${n} w:val="single" w:sz="${RULE * 8}" w:space="1" w:color="auto"/>`;
           const ruled = { line: Math.round((step.rules || lineSpaceOf(d)) * (lineSpaceOf(d) === RULE_STEPS[0] ? loosen('rules') : 1) * 240), keepNext: true };
           heading('Conclusion:', '', { line: Math.max(360, ruled.line) });
           if (!isBeside()) blank(ruled); // otherwise writing starts beside the heading
@@ -781,6 +782,6 @@
     return zip(entries);
   }
 
-  const api = { EDGE, buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, typedIn, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { EDGE, RULE, buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, typedIn, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);

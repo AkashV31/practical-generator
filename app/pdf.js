@@ -3,6 +3,8 @@
 (function (root) {
   'use strict';
 
+  const UNDERLINE = 0.055; // of the text size; the bold font asks for twice that, which prints as a bar
+
   const enc = new TextEncoder();
   const n2 = (v) => String(Math.round(v * 1000) / 1000);
   const hex4 = (v) => v.toString(16).padStart(4, '0');
@@ -45,7 +47,7 @@
       bytes, glyph,
       width: (g) => v.getUint16(at.hmtx + Math.min(g, count - 1) * 4) * k,
       ascent: v.getInt16(at.hhea + 4) * k, descent: v.getInt16(at.hhea + 6) * k,
-      lineAt: v.getInt16(at.post + 8) / em, lineSize: v.getInt16(at.post + 10) / em,
+      lineAt: v.getInt16(at.post + 8) / em,
       box: [36, 38, 40, 42].map((o) => Math.round(v.getInt16(at.head + o) * k)),
       used: new Map(),
     };
@@ -138,6 +140,8 @@
       const used = new Map();
       const colour = (css) => { const m = css[0] === '#' ? css.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16)) : css.match(/[\d.]+/g).map(Number); return m[3] === 0 ? null : m.slice(0, 3).map((v) => n2(v / 255)).join(' '); };
       const fill = (l, t, r, b, c) => out.push(`${c} rg ${n2(X(l))} ${n2(Y(b))} ${n2((r - l) * k)} ${n2((b - t) * k)} re f`);
+      // Lines are strokes, not thin filled boxes: viewers widen a box to whole pixels, so some lines came out heavier than others.
+      const line = (x1, y1, x2, y2, wide, c) => out.push(`${c} RG ${n2(wide)} w ${n2(x1)} ${n2(y1)} m ${n2(x2)} ${n2(y2)} l S`);
       const place = (id, r) => { used.set(`I${id}`, id); out.push(`q ${n2(r.width * k)} 0 0 ${n2(r.height * k)} ${n2(X(r.left))} ${n2(Y(r.bottom))} cm /I${id} Do Q`); };
       const range = document.createRange();
 
@@ -153,8 +157,8 @@
         if (node.parentElement.style.textDecorationLine === 'underline') {
           range.selectNodeContents(node);
           for (const r of range.getClientRects()) {
-            const thick = Math.max(0.5, face.lineSize * pt);
-            out.push(`${ink} rg ${n2(X(r.left))} ${n2(baseline(r) + face.lineAt * pt - thick / 2)} ${n2(r.width * k)} ${n2(thick)} re f`);
+            const at = baseline(r) + face.lineAt * pt;
+            if (r.width) line(X(r.left), at, X(r.right), at, Math.max(0.5, UNDERLINE * pt), ink);
           }
         }
         const show = async (from, to, withSpace) => {
@@ -194,14 +198,29 @@
       }
 
       // Neighbouring cells share a border but report it up to a pixel apart; draw it once, in one place.
-      const edges = new Map(); // table -> { x: [], y: [] }
+      const edges = new Map(); // table -> where its columns and rows meet, and the pieces of line between them
       const snap = (list, v) => { const near = list.find((e) => Math.abs(e - v) < 1.2); if (near !== undefined) return near; list.push(v); return v; };
       function borders(td, r) {
         const table = td.closest('table');
-        if (!edges.has(table)) edges.set(table, { x: [], y: [] });
+        if (!edges.has(table)) edges.set(table, { x: [], y: [], across: new Map(), down: new Map() });
         const e = edges.get(table);
-        const l = X(snap(e.x, r.left)), t = Y(snap(e.y, r.top)), rt = X(snap(e.x, r.right)), b = Y(snap(e.y, r.bottom));
-        out.push(`0 G 0.5 w ${n2(l)} ${n2(b)} ${n2(rt - l)} ${n2(t - b)} re S`);
+        const l = snap(e.x, r.left), t = snap(e.y, r.top), rt = snap(e.x, r.right), b = snap(e.y, r.bottom);
+        const add = (lines, at, from, to) => { if (!lines.has(at)) lines.set(at, []); lines.get(at).push([from, to]); };
+        add(e.across, t, l, rt); add(e.across, b, l, rt); add(e.down, l, t, b); add(e.down, rt, t, b);
+      }
+      // Once all cells are filled, each line of the grid is drawn once, from end to end.
+      function grid(table) {
+        const e = edges.get(table);
+        if (!e) return;
+        const joined = (pieces) => pieces.sort((a, b) => a[0] - b[0]).reduce((all, [from, to]) => {
+          const last = all[all.length - 1];
+          if (last && from <= last[1] + 0.01) last[1] = Math.max(last[1], to); else all.push([from, to]);
+          return all;
+        }, []);
+        out.push('q 2 J'); // square ends close the corners
+        e.across.forEach((pieces, y) => joined(pieces).forEach(([from, to]) => line(X(from), Y(y), X(to), Y(y), 0.5, '0 0 0')));
+        e.down.forEach((pieces, x) => joined(pieces).forEach(([from, to]) => line(X(x), Y(from), X(x), Y(to), 0.5, '0 0 0')));
+        out.push('Q');
       }
 
       async function walk(el) {
@@ -210,10 +229,12 @@
           if (n.tagName === 'IMG') { const r = n.getBoundingClientRect(); place(await picture(n), r); if (n.classList.contains('edged')) out.push(`${colour(`#${Docx.EDGE}`)} RG 0.5 w ${n2(X(r.left))} ${n2(Y(r.bottom))} ${n2(r.width * k)} ${n2(r.height * k)} re S`); continue; }
           if (n.tagName === 'COLGROUP') continue;
           const r = n.getBoundingClientRect();
-          if (n.tagName === 'TD' || n.className === 'rule') { const c = colour(getComputedStyle(n).backgroundColor); if (c) fill(r.left, r.top, r.right, r.bottom, c); }
+          if (n.tagName === 'TD') { const c = colour(getComputedStyle(n).backgroundColor); if (c) fill(r.left, r.top, r.right, r.bottom, c); }
+          if (n.className === 'rule') line(X(r.left), Y((r.top + r.bottom) / 2), X(r.right), Y((r.top + r.bottom) / 2), Docx.RULE, '0 0 0');
           if (n.className === 'foot') out.push(`0.651 G 0.5 w ${n2(X(r.left))} ${n2(Y(r.top))} m ${n2(X(r.right))} ${n2(Y(r.top))} l S`);
           await walk(n);
           if (n.tagName === 'TD') borders(n, r);
+          if (n.tagName === 'TABLE') grid(n);
         }
       }
       await walk(page);

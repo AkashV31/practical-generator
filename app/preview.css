@@ -20,7 +20,7 @@
 @media (hover: hover) { .page [data-part]:hover { outline: 1.5px solid rgb(38 53 122 / .45); outline-offset: 2px; } }
 .page.measure { position: absolute; left: -9999px; top: 0; width: auto; height: auto; overflow: visible; visibility: hidden; transform: none; }
 
-.dp { position: relative; white-space: pre-wrap; overflow-wrap: break-word; text-decoration-skip-ink: none; }
+.dp { position: relative; white-space: pre-wrap; overflow-wrap: break-word; text-decoration-skip-ink: none; text-decoration-thickness: .055em; } /* UNDERLINE in pdf.js */
 .dp.tops img { vertical-align: top; }
 .dp img.edged { outline: .5pt solid #b4bac8; outline-offset: -.25pt; } /* the same colour is in docx.js, and pdf.js draws it */
 .dp .mark { position: absolute; }
@@ -30,7 +30,7 @@
 .dt td { border: .5pt solid #444; padding: 0 5.4pt; vertical-align: middle; }
 
 .foot { position: absolute; display: flex; justify-content: space-between; border-top: .5pt solid #a6a6a6; padding-top: 3pt; color: #464646; font-size: 8pt; line-height: 1.149; white-space: pre; }
-.rule { height: 1.5pt; background: #000; }
+.rule { height: .75pt; background: #000; } /* RULE in docx.js */
 
 /* only for printing straight from the browser with Ctrl + P; Save as PDF does not use this */
 @page { size: 8.5in 11in; margin: 0; }
