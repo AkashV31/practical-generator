@@ -29,7 +29,7 @@
   // ---------- new practicals and reports ----------
   // They start with the subject, team, headings and text sizes of the one that was open.
   const createPractical = (from = {}) => ({
-    id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), clean: !!from.clean, beside: isReport(from) || Docx.besideOf(from), below: [...(from.below || [])], subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
+    id: newId(), kind: 'practical', updated: Date.now(), compact: Docx.isCompact(from), clean: !!from.clean, columns: !!from.columns, beside: isReport(from) || Docx.besideOf(from), below: [...(from.below || [])], subject: from.subject || '', ...Docx.sizesOf({ ...from, kind: 'practical' }), expNo: '', expType: '', title: '', codeLabel: 'Code',
     files: [{ name: '', code: '' }], images: [], theoryImages: [], stripBlank: true, clearWhite: false, lines: 4,
     lineSpace: Docx.lineSpaceOf(from), order: from.order && [...from.order], hidden: [...(from.hidden || [])], extra: (from.extra || []).map((s) => ({ ...section(s.name), id: s.id, below: s.below })), // the same headings, empty
   });
@@ -53,7 +53,7 @@
     return { layout, reportType, numbered, newPages, sections: sections.map(section), ...Docx.defaultSizes({ kind: 'report', layout }) };
   };
   function createReport(from = {}) {
-    const r = { id: newId(), kind: 'report', updated: Date.now(), compact: Docx.isCompact(from), clean: !!from.clean, beside: isReport(from) && Docx.besideOf(from), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
+    const r = { id: newId(), kind: 'report', updated: Date.now(), compact: Docx.isCompact(from), clean: !!from.clean, columns: !!from.columns, beside: isReport(from) && Docx.besideOf(from), title: '', tagline: '', contents: true, stripBlank: true, clearWhite: false, ...layoutParts(from.layout || 'industry') };
     for (const k of ['className', 'group', 'faculty', 'year']) r[k] = from[k] || '';
     r.members = (from.members || [{ roll: '', name: '' }]).map((m) => ({ ...m }));
     return r;
@@ -357,7 +357,7 @@
   function show(p) {
     if (p !== cur) finishTyping();
     cur = p;
-    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p), beside: Docx.besideOf(p) }); // fills in what older drafts do not have
+    Object.assign(p, Docx.sizesOf(p), { compact: Docx.isCompact(p), beside: Docx.besideOf(p), columns: !!p.columns }); // fills in what older drafts do not have
     const report = isReport(p);
     if (!report) {
       p.extra ||= []; p.hidden ||= []; p.below ||= []; p.pics ||= {};
@@ -379,7 +379,7 @@
       grow(el);
     });
     $('#newPages').hidden = p.compact;
-    $('#besideBox').hidden = !p.compact;
+    $('#besideBox').hidden = $('#columnsBox').hidden = !p.compact;
     if (!$('#fromText').closest(report ? '#reportSheet' : '#sheet')) $(report ? '#reportSheet .banner' : '#sheet .banner').after($('#fromText'));
     document.body.classList.toggle('beside', p.compact && p.beside);
     const blank = isBlank(p); // only looked at here, so that nothing moves while typing
@@ -1299,7 +1299,7 @@
   let took = 0; // ms the last drawing needed
   let pageWidth = 816;
   let counting;
-  const savedBy = new Map(); // document id -> pages saved, as last counted
+  const plainBy = new Map(); // document id -> pages without "Fewer pages", as last counted
   async function draw() { // resolves to true once the pages on screen are up to date
     clearTimeout(drawing);
     clearTimeout(counting);
@@ -1314,16 +1314,16 @@
       const { picture, codeSize, rules } = made.step;
       const smaller = [picture && 'smaller pictures', codeSize && codeSize < Docx.sizesOf(cur).codeSize && `code at ${codeSize} pt`, rules && rules < 1.5 && 'closer ruled lines'].filter(Boolean).join(' and ');
       const say = (saved) => { $('#pageCount').textContent = `${made.count} page${made.count > 1 ? 's' : ''}${saved > 0 ? ` instead of ${made.count + saved}` : ''}${smaller ? `, saving space with ${smaller}` : ''}${p.clean ? `, spread out to fill ${made.count > 1 ? 'them' : 'it'}` : ''}. ${WIDE.matches ? 'Click' : 'Tap'} anything to edit it.`; };
-      say(p.compact ? savedBy.get(p.id) : 0);
+      say(p.compact ? (plainBy.get(p.id) || 0) - made.count : 0);
       // Once nothing changes for a moment, see how many pages there would be without "Fewer pages".
       if (p.compact) counting = setTimeout(async () => {
         if (p !== cur || at !== p.updated) return;
         const plain = await Preview.count({ ...p, compact: false }, TEMPLATE).catch(() => 0);
         if (p !== cur || at !== p.updated) return;
-        savedBy.set(p.id, plain - made.count);
+        plainBy.set(p.id, plain);
         say(plain - made.count);
       }, 900);
-      else savedBy.delete(p.id);
+      else plainBy.delete(p.id);
       return true;
     } catch (e) {
       $('#pageCount').textContent = `Could not draw the preview: ${e.message}`;
@@ -1394,7 +1394,7 @@
       ($$('.thumbs figure', box)[n] || box).scrollIntoView({ block: 'center' });
       return;
     }
-    if (block.dataset.line && !e.target.closest('td')) { // the page knows the line
+    if (block.dataset.line && !e.target.closest('td:not(.cols td)')) { // the page knows the line
       const t = $(`textarea[data-k=${isReport(cur) || ownPart(block.dataset.part) ? 'none' : block.dataset.part}], .text`, box);
       if (t && t.offsetParent) {
         const end = t.value.split('\n').slice(0, +block.dataset.line + 1).join('\n').length;
@@ -1404,7 +1404,7 @@
         return;
       }
     }
-    const want = printed(e.target.closest('td') || block);
+    const want = printed(e.target.closest('td:not(.cols td)') || block);
     // the same line can be there many times, as in code: count which one this is
     const nth = $$(`#pages .dp[data-part="${block.dataset.part}"]`).filter((x) => printed(x) === want).indexOf(block);
     const lines = $$('textarea, input:not([type=checkbox]):not([type=file])', box).filter((t) => t.offsetParent)

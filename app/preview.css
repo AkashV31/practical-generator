@@ -29,6 +29,8 @@
 .dt { border-collapse: collapse; table-layout: fixed; }
 .dt td { border: .5pt solid #444; padding: 0 5.4pt; vertical-align: middle; }
 
+.dt.cols td { border: 0; padding: 0; vertical-align: top; }
+
 .foot { position: absolute; display: flex; justify-content: space-between; border-top: .5pt solid #a6a6a6; padding-top: 3pt; color: #464646; font-size: 8pt; line-height: 1.149; white-space: pre; }
 .rule { height: .75pt; background: #000; } /* RULE in docx.js */
 

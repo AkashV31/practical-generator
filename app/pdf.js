@@ -233,7 +233,7 @@
           if (n.className === 'rule') line(X(r.left), Y((r.top + r.bottom) / 2), X(r.right), Y((r.top + r.bottom) / 2), Docx.RULE, '0 0 0');
           if (n.className === 'foot') out.push(`0.651 G 0.5 w ${n2(X(r.left))} ${n2(Y(r.top))} m ${n2(X(r.right))} ${n2(Y(r.top))} l S`);
           await walk(n);
-          if (n.tagName === 'TD') borders(n, r);
+          if (n.tagName === 'TD' && !n.closest('.cols')) borders(n, r);
           if (n.tagName === 'TABLE') grid(n);
         }
       }

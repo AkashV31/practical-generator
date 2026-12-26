@@ -45,7 +45,11 @@ The **Start here** box of an empty document, which Advanced mode shows on every 
 
 And only when it saves a page, no more than needed: smaller pictures, code down to 8 pt, a lower marks table, and ruled lines and headings closer together. Your text and heading sizes, and pictures you sized yourself, are never changed. The line above the preview says how many pages it saved and what was made smaller.
 
-Turn it off for the roomier college look.
+Points and questions line up below their heading. If that would cost a page, the first one goes beside the heading instead.
+
+**Points in two columns**, shown in Advanced mode, saves more: the short points of a list go side by side, so they use the right half of the page too. Lists that would not get clearly shorter stay as they are, and if the columns would add a page, the app leaves them out.
+
+Turn **Fewer pages** off for the roomier college look.
 
 **Visually clean** spreads the document out so that its pages look full, down to the last one. It opens up the lines, the gaps between headings, the ruled lines and the marks table evenly, without adding pages. The page margins are narrower, and the college header, which the template squeezes, is printed in its true shape across the text. Lists line up below their heading, short code stays on one page where the pages allow it, and pictures get a thin edge. Text sizes, pictures and a line spacing you set yourself stay as they are. It works with **Fewer pages** on or off: with both on, the app first finds the fewest pages and then fills them. If the last page has only a few lines on it, the spacing stops before it looks stretched, so that page may keep some empty space.
 

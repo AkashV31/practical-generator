@@ -169,10 +169,15 @@
         if (merge) merged[col] = td;
         const fill = attr(kid(cp, 'shd'), 'fill');
         if (fill) td.style.background = `#${fill}`;
-        td.append(...kids(tc, 'p').map((p) => { const { el: cell, before, after } = paragraph(p, ctx); cell.style.padding = `${pt(before)} 0 ${pt(after)}`; return cell; }));
+        td.append(...kids(tc, 'p').map((p) => { const { el: cell, before, after } = paragraph(p, ctx); cell.style.paddingTop = pt(before); cell.style.paddingBottom = pt(after); return cell; }));
         row.append(td);
       });
       el.lastChild.append(row);
+    }
+    if (!kid(pr, 'tblBorders') && !kid(pr, 'tblStyle')) { // two columns of points
+      el.classList.add('cols');
+      const space = kid(tbl, 'tr', 'tc', 'tcPr', 'tcMar', 'right');
+      el.rows[0].cells[0].style.paddingRight = pt(num(space, 'w') / 20);
     }
     return { type: 't', el, whole: tbl.getElementsByTagNameNS(W, 'keepNext').length > 0, width: widths.reduce((a, b) => a + b, 0), centre: attr(kid(pr, 'jc'), 'val') === 'center', x: num(kid(pr, 'tblInd'), 'w') / 20, before: 0, after: 0 };
   }
@@ -400,8 +405,8 @@
       if (el.localName === 'sectPr') { close(el); return; }
       const block = (el.localName === 'tbl' ? tableBlock : paragraph)(el, ctx);
       // lets a click on the page find the box and the line it was typed in
-      block.el.dataset.part = from[i].part;
-      if (from[i].line !== undefined) { block.el.dataset.line = from[i].line; block.el.dataset.end = from[i].end; }
+      const mark = (e, { part, line, end }) => { e.dataset.part = part; if (line !== undefined) { e.dataset.line = line; e.dataset.end = end; } };
+      if (from[i].points) block.el.querySelectorAll('.dp').forEach((e, n) => { if (from[i].points[n]) mark(e, from[i].points[n]); }); else mark(block.el, from[i]);
       blocks.push(block);
       const s = kid(el, 'pPr', 'sectPr');
       if (s) close(s);
@@ -421,20 +426,32 @@
 
   // Finds the fewest pages, then loosens each choice as far as it goes without adding one.
   // Gives up with null once `stale()` is true.
+  const SLACK = 8; // pt every page can lose without the document getting longer, because Word may move a line that only just fits
+  const steady = async (d, tpl, b) => (await build(d, tpl, b.step, SLACK)).pages.length <= b.pages.length;
   const SPARE = 16; // pt left on the last page, because Word's lines can fall a little lower
   async function best(d, tpl, stale = () => false) {
+    const got = await tighten(d, tpl, stale, {});
+    if (!got || !Docx.inColumns(d)) return got;
+    // A pair of columns stays on one page, which can cost more than it saves. Then the points stay in one.
+    const least = Object.fromEntries(Object.entries(Docx.fitChoices(d)).map(([k, v]) => [k, v.at(-1)]));
+    if ((await build(d, tpl, { ...least, single: true })).pages.length >= got.pages.length) return got;
+    const plain = await tighten(d, tpl, stale, { single: true });
+    return plain && plain.pages.length < got.pages.length ? plain : plain && got;
+  }
+  async function tighten(d, tpl, stale, base) {
     const choices = Object.entries(Docx.fitChoices(d));
-    const all = (at) => Object.fromEntries(choices.map(([k, v]) => [k, v.at(at)]));
+    const all = (at) => ({ ...base, ...Object.fromEntries(choices.map(([k, v]) => [k, v.at(at)])) });
     const gentle = await build(d, tpl, all(0));
     if (!choices.length || stale()) return gentle;
     let got = await build(d, tpl, all(-1));
-    const { size } = got;
-    if (gentle.size <= size) return gentle;
+    const { size } = got, firm = await steady(d, tpl, got);
+    const good = async (b) => b.size <= size && (!firm || steady(d, tpl, b));
+    if (await good(gentle)) return gentle;
     for (const [k, values] of choices) {
       for (const v of values.slice(0, -1)) {
         if (stale()) return null;
         const b = await build(d, tpl, { ...got.step, [k]: v });
-        if (b.size <= size) { got = b; break; }
+        if (await good(b)) { got = b; break; }
       }
     }
     return got;
@@ -443,16 +460,14 @@
   // "Visually clean": opens up the spacing as far as it goes without adding a page, then shares what is
   // left at the foot of each page between the headings on it.
   const MOST = 20; // pt added above one heading
-  const SLACK = 8; // pt every page can lose without the document getting longer, because Word may move a line that only just fits
   const EMPTY = 0.14; // the share of a page that may stay empty to keep code together
   const found = new Map(); // document -> how far it opened up last time
   async function fill(d, tpl, got, stale = () => false) {
     if (!d.clean || !got) return got;
     const enough = Math.min(SPARE, got.spare);
     const fits = (b) => b.pages.length <= got.pages.length && b.spare >= enough;
-    const steady = async (b) => (await build(d, tpl, b.step, SLACK)).pages.length <= got.pages.length;
-    const wasSteady = await steady(got); // if not, there is nothing to keep
-    const ok = async (b) => fits(b) && (!wasSteady || steady(b));
+    const firm = await steady(d, tpl, got); // if not, there is nothing to keep
+    const ok = async (b) => fits(b) && (!firm || steady(d, tpl, b));
     // Opens up `from`, a layout that fits. Resolves with null if a newer drawing has started.
     async function open(from) {
       // `loose` in 64 steps. Starting from the last answer for this document, most redraws need two tries.

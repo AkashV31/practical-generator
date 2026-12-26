@@ -34,6 +34,8 @@
   const PICTURE_GAP = 160, WIDEST_GAP = 600;
   const CODE_STEPS = [10, 9, 8]; // the same for code, unless its size was changed by hand
   const GAP_STEPS = [100, 60], CLEAN_GAPS = [170, 100, 60]; // twips between the headings of a practical
+  // "Points in two columns": the space between them in twips, and the most lines one column may have before a new pair starts.
+  const COLUMN_GAP = 284, TALLEST_COLUMN = 10;
   const RULE = 0.75; // points, how thick those lines are; preview.css has the same
   const RULE_STEPS = [1.5, 1.25]; // between the ruled lines of the conclusion, unless changed by hand
 
@@ -99,6 +101,29 @@
   const effectiveSize = (img, list) => img.size || (list.length === 1 ? 'full' : 'half');
 
   const isCompact = (d) => d.compact !== false;
+  const inColumns = (d) => isCompact(d) && !!d.columns; // "Points in two columns"
+
+  // About how many lines a text takes, from the letter widths of Times in thousandths, space to "~".
+  const WIDTHS = [250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444,
+    921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500,
+    333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541];
+  function linesIn(runs, size, width) { // `width` in points
+    const words = [0]; // the width of each
+    for (const [, props, text] of runs.matchAll(/<w:r>(?:<w:rPr>(.*?)<\/w:rPr>)?<w:t[^>]*>([^<]*)<\/w:t>/g)) {
+      const bold = (props || '').includes('<w:b/>') ? 1.06 : 1;
+      text.replace(/&(amp|lt|gt|quot);/g, (_, n) => ({ amp: '&', lt: '<', gt: '>', quot: '"' }[n])).split(/( )/).forEach((piece) => {
+        if (piece === ' ') { words.push(0); return; }
+        words[words.length - 1] += [...piece].reduce((w, c) => w + (WIDTHS[c.charCodeAt(0) - 32] || 600), 0) * bold * size / 1000;
+      });
+    }
+    let lines = 1, used = 0;
+    for (const w of words) {
+      if (used && used + w > width) { lines++; used = 0; }
+      used += w + size / 4;
+      if (w > width) { lines += Math.ceil(w / width) - 1; used = w % width; }
+    }
+    return lines;
+  }
   // "Visually clean": how far spacing may open up to fill the pages, at step.loose = 1. Sizes set by hand are kept.
   const LOOSEST = { line: 1.3, code: 1.2, after: 80, itemAfter: 40, before: 220, minor: 90, cell: 80, marks: 1.4, rules: 4 / 3 };
   // With "Fewer pages", text starts on the line of its heading. Practicals do so unless told not to, reports only if asked.
@@ -133,7 +158,7 @@
     const inUse = (part, list) => (isRemoved(d, part) ? [] : list);
     const parts = practical ? [{ images: PICTURE_PARTS.flatMap((k) => inUse(k, picturesOf(d, k))), files: inUse('code', d.files) }, ...(d.extra || [])] : d.sections || [];
     const out = {};
-    if (d.clean && besideOf(d)) out.lists = [0, 1]; // lists start below their heading, or beside it if that saves a page
+    if (besideOf(d)) out.lists = [0, 1]; // lists start below their heading, or beside it if that saves a page
     if (parts.some((p) => (p.images || []).some((i) => !i.size && !i.width))) out.picture = PICTURE_STEPS.map((_, i) => i);
     if (sizesOf(d).codeSize === CODE_STEPS[0] && parts.some((p) => (p.files || []).some((f) => (f.code || '').trim()))) out.codeSize = CODE_STEPS;
     if (practical && !isRemoved(d, 'faculty')) out.marks = [1, 0.55]; // row height of the faculty marks table
@@ -181,6 +206,7 @@
   // `pageOf` (bookmark -> page number) fills in a report's contents page; the preview works it out.
   // `step` holds one value for each of fitChoices(d). For "Visually clean" it also has `loose`, from 0 to 1,
   // `extra`: the twips to add above single blocks, by their place in the document, and `breaks`: the blocks that start a page.
+  // `single` keeps lists in one column.
   function buildDocument(d, tpl, pageOf = {}, step = {}) {
     const report = kindOf(d) === 'report';
     const compact = isCompact(d);
@@ -219,7 +245,9 @@
       const { runs: name, line, o: { keepNext, after, outline, ...kept } } = lead, { num, level, ...rest } = o;
       lead = null;
       if (line !== undefined) span = [line, span[1]];
-      return add(name + run(mark ? ` ${mark} ` : ' ') + runs, { ...kept, jc: 'both', ...rest });
+      const b = add(name + run(mark ? ` ${mark} ` : ' ') + runs, { ...kept, jc: 'both', ...rest });
+      if (mark && num) b.apart = { name, first: { runs, num, level, ...rest } }; // for twoColumns(), which may take the two apart again
+      return b;
     };
     const add = (runs, o) => {
       flushLead();
@@ -238,8 +266,8 @@
     const startHeading = (label, s) => { if (isBeside(s)) lead = { runs: run(label, { ...head, u: true }), o: { keepNext: true } }; else heading(label); };
     const itemGap = report && !compact ? { after: 60 } : {};
     const bullet = (t, level = 0) => { listStarts(); return addText(inline(t), { num: 1, level, ...itemGap }, '•'); };
-    // In "Visually clean" all items of a list line up: none of them shares the line of the heading.
-    const listStarts = () => { if (d.clean && !step.lists) flushLead(); };
+    // All items of a list line up: none of them shares the line of the heading, unless that saves a page.
+    const listStarts = () => { if (!step.lists) flushLead(); };
     const newList = (start = 1) => lists.push(start) + 1;
 
     function endSection(columns) {
@@ -414,7 +442,8 @@
         const n = line.match(NUMBER);
         if (sub) {
           const name = sub[1].replace(/\*\*/g, '').trim();
-          const room = d.clean && !lead && !(blocks[blocks.length - 1] || {}).keepNext ? { before: 80, minor: true } : {}; // unless it follows its heading
+          const above = d.clean ? 80 : compact && step.gap !== GAP_STEPS[1] ? 60 : 0;
+          const room = above && !report && !lead && !(blocks[blocks.length - 1] || {}).keepNext ? { before: above, minor: true } : {}; // unless it follows its heading
           if (!report && runOn && isPlain(lines[i + 1])) { flushLead(); lead = { runs: run(/[:.?!]$/.test(name) ? name : `${name}:`, head), o: { keepNext: true, ...room }, line: nos[i] }; }
           else if (!report) add(run(name, head), { keepNext: true, ...room });
           else {
@@ -458,7 +487,71 @@
       });
     }
 
+    // Puts the short points of each list in two columns, where that makes the list clearly shorter.
+    // The columns are the two cells of a table without lines, so Word cannot break them anywhere else.
+    function twoColumns() {
+      const isPoint = (b) => b && b.num && !b.sect && !b.runs.includes('<w:drawing>');
+      const wide = (textWidth - COLUMN_GAP) / 2;
+      const linesOfPoint = (b, w) => linesIn(b.runs, textSize, w / 20 - 36 * ((b.level || 0) + 1));
+      // The best place to start the second column: [its first point, lines of the taller column].
+      const cut = (points) => {
+        const lines = points.map((b) => linesOfPoint(b, wide)), all = lines.reduce((a, b) => a + b, 0);
+        let best = null, left = 0;
+        for (let k = 1; k < points.length; k++) {
+          left += lines[k - 1];
+          if (points[k].level) continue; // a sub-point stays with its point
+          const tall = Math.max(left, all - left);
+          if (!best || tall < best[1] || (tall === best[1] && left >= all - left)) best = [k, tall];
+        }
+        return best;
+      };
+      const cell = (points, w, space) => `<w:tc><w:tcPr><w:tcW w:w="${w + space}" w:type="dxa"/>${space ? `<w:tcMar><w:right w:w="${space}" w:type="dxa"/></w:tcMar>` : ''}</w:tcPr>` +
+        points.map((b) => paraXml({ ...b, jc: 'left', keepNext: false, before: 0, line: Math.round(b.line * loosen('line')), after: b.after + Math.round(LOOSEST.itemAfter * (step.loose || 0)) })).join('') + '</w:tc>';
+      for (let i = 0; i < blocks.length; i++) {
+        if (typeof blocks[i] === 'string' || !isPoint(blocks[i])) continue;
+        let end = i;
+        while (isPoint(blocks[end + 1]) && from[end + 1].part === from[i].part && (blocks[end + 1].level || blocks[end + 1].num === blocks[i].num)) end++; // one list with its sub-points
+        // The lines of the taller column, or 0 if columns would not make the list clearly shorter.
+        const single = (some) => some.reduce((sum, b) => sum + linesOfPoint(b, textWidth), 0);
+        const tall = (some) => { const best = some.length > 2 && cut(some); return best && best[1] <= single(some) * 0.8 ? best[1] : 0; };
+        // The first point may be beside the heading. It joins the others if that takes no more lines.
+        const { apart } = blocks[i - 1] || {};
+        if (apart) {
+          const rest = blocks.slice(i, end + 1), first = para(apart.first.runs, apart.first), all = tall([first, ...rest]);
+          if (all && all <= (tall(rest) || single(rest))) {
+            Object.assign(blocks[i - 1], { runs: apart.name, keepNext: true });
+            if (first.num > 1) lists[first.num - 2]--;
+            blocks.splice(i, 0, first);
+            from.splice(i, 0, from[i - 1]);
+            from[i - 1] = { part: from[i].part };
+            end++;
+          }
+        }
+        const points = blocks.slice(i, end + 1), places = from.slice(i, end + 1), whole = cut(points);
+        if (!tall(points)) { i = end; continue; }
+        const made = [], madeFrom = [];
+        for (let at = 0; at < points.length;) { // a long list becomes several pairs of columns, so that pages can break between them
+          let n = points.length - at;
+          if (whole[1] > TALLEST_COLUMN) for (let k = 2, t; k <= points.length - at; k++) { t = cut(points.slice(at, at + k)); if (t && t[1] > TALLEST_COLUMN) break; if (!(points[at + k] || {}).level) n = k; }
+          const some = points.slice(at, at + n), spots = places.slice(at, at + n), k = (cut(some) || [some.length])[0];
+          if (made.length) { made.push(para('', { markSize: 2, before: 80 })); madeFrom.push({ part: from[i].part }); }
+          const w = Math.floor(wide);
+          made.push(`<w:tbl><w:tblPr><w:tblW w:w="${w * 2 + COLUMN_GAP}" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>` +
+            `<w:tblGrid><w:gridCol w:w="${w + COLUMN_GAP}"/><w:gridCol w:w="${w}"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(some.slice(0, k), w, COLUMN_GAP)}${k < n ? cell(some.slice(k), w, 0) : `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr><w:p/></w:tc>`}</w:tr></w:tbl>`);
+          madeFrom.push({ part: from[i].part, points: spots });
+          at += n;
+        }
+        if (typeof blocks[end + 1] === 'string') { made.push(para('', { markSize: 2 })); madeFrom.push({ part: from[i].part }); }
+        // Word would join two tables in a row
+        if (points[0].before || typeof blocks[i - 1] === 'string') { made.unshift(para('', { markSize: 2, before: points[0].before, keepNext: true })); madeFrom.unshift({ part: from[i].part }); }
+        blocks.splice(i, points.length, ...made);
+        from.splice(i, points.length, ...madeFrom);
+        i += made.length - 1;
+      }
+    }
+
     if (report) reportBody(); else practicalBody();
+    if (inColumns(d) && !step.single) twoColumns();
     if (step.loose) blocks.forEach((b, i) => {
       if (typeof b === 'string' || ['cover', 'contents'].includes(from[i].part)) return;
       if (b.before) b.before += Math.round((b.minor ? LOOSEST.minor : LOOSEST.before) * step.loose);
@@ -628,8 +721,8 @@
           if (!has('viva')) return;
           startHeading('Viva Questions:');
           listStarts();
-          const num = d.clean && newList(lead ? 2 : 1), line = compact ? 240 : 276;
-          eachLine(d.viva, picturesOf(d, 'viva'), (l, i) => (d.clean ? addText(inline(unmark(l)), { num, line }, '1.') : addText(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line })));
+          const tidy = d.clean || compact, num = tidy && newList(lead ? 2 : 1), line = compact ? 240 : 276;
+          eachLine(d.viva, picturesOf(d, 'viva'), (l, i) => (tidy ? addText(inline(unmark(l)), { num, line }, '1.') : addText(run(`${i + 1}. `) + inline(unmark(l)), { jc: '', line })));
           flushLead();
           gap();
         },
@@ -782,6 +875,6 @@
     return zip(entries);
   }
 
-  const api = { EDGE, RULE, buildDocx, buildDocument, headerXml, effectiveSize, isCompact, besideOf, isRuled, typedIn, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
+  const api = { EDGE, RULE, buildDocx, buildDocument, headerXml, effectiveSize, isCompact, inColumns, besideOf, isRuled, typedIn, orderOf, isRemoved, PICTURE_PARTS, picturesOf, lineSpaceOf, fitChoices, sizesOf, defaultSizes, kindOf, hasContent, FOOTER };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);
