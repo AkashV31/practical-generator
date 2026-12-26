@@ -1629,7 +1629,7 @@
   // Runs one export at a time and reports what went wrong, if anything.
   const exporter = (what, work) => async () => {
     if (!ready()) return;
-    const buttons = [$('#pdf'), $('#download')];
+    const buttons = [$('#pdf'), $('#download'), $('#share')];
     buttons.forEach((b) => { b.disabled = true; });
     try {
       if (timer) await save();
@@ -1640,14 +1640,78 @@
     } finally { buttons.forEach((b) => { b.disabled = false; }); }
   };
 
-  $('#pdf').onclick = exporter('PDF', async () => {
-    if (tab === 'edit') setTab('preview');
-    if (!await draw()) throw new Error('the preview was still changing, try again');
-    give(await Pdf.build($$('#pages .page'), exportName()), `${exportName()}.pdf`);
-  });
-  $('#download').onclick = exporter('Word file', async () => {
-    const { refs, step } = await Preview.plan(cur, TEMPLATE);
-    give(new Blob([Docx.buildDocx(cur, TEMPLATE, refs, step)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${exportName()}.docx`);
+  const make = {
+    async pdf() {
+      if (tab === 'edit') setTab('preview');
+      if (!await draw()) throw new Error('the preview was still changing, try again');
+      return [await Pdf.build($$('#pages .page'), exportName()), `${exportName()}.pdf`];
+    },
+    async docx() {
+      const { refs, step } = await Preview.plan(cur, TEMPLATE);
+      return [new Blob([Docx.buildDocx(cur, TEMPLATE, refs, step)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${exportName()}.docx`];
+    },
+  };
+  $('#pdf').onclick = exporter('PDF', async () => give(...await make.pdf()));
+  $('#download').onclick = exporter('Word file', async () => give(...await make.docx()));
+
+  // ---------- share2.me ----------
+  // The site takes no files from other websites, so this saves the file and opens the right page there; the file is chosen on that page.
+  // The file is made as soon as the window opens: a browser only opens a new tab straight from a click.
+  const share = { as: 'pdf', file: null, turn: 0 };
+  // Safari on iPhone and iPad asks before it saves, and a new tab would hide that question
+  const asksToSave = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const shareCode = () => $('#shareCode').value.trim().toUpperCase();
+  function shareLinks() {
+    const code = shareCode(), numbers = /^\d+$/.test(code), odd = /[^A-Z0-9]/.test(code);
+    const able = { shareGet: !!share.file, shareTo: !!share.file && !!code && !numbers && !odd };
+    Object.entries(able).forEach(([id, on]) => { $(`#${id}`).setAttribute('aria-disabled', !on); });
+    $('#shareTo').href = `https://share2.me/g2p/${encodeURIComponent(code)}`;
+    $('#shareWrong').textContent = numbers ? 'A code with only numbers is for getting a file from someone. To send yours, use Get a code.' : odd ? 'A code has only letters and numbers.' : '';
+  }
+  async function prepare() {
+    const turn = ++share.turn;
+    share.file = null;
+    $('#shareNext').hidden = true;
+    $$('#shareBox [data-as]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.as === share.as));
+    $('#shareState').textContent = 'Making the file…';
+    shareLinks();
+    try {
+      if (timer) await save();
+      const file = await make[share.as]();
+      if (turn !== share.turn) return;
+      share.file = file;
+      $('#shareState').textContent = `${file[1]} is ready.${navigator.onLine ? '' : ' You are offline, and share2.me needs internet.'}`;
+    } catch (e) {
+      if (turn === share.turn) $('#shareState').textContent = `Could not make the file: ${e.message}`;
+    }
+    shareLinks();
+  }
+  $('#share').onclick = () => {
+    if (!ready()) return;
+    $('#shareCode').value = ''; // codes change every time, and an old one could send the file to the wrong place
+    $('#shareBox').showModal();
+    prepare();
+  };
+  $('#shareBox').addEventListener('close', () => { share.turn++; share.file = null; });
+  $$('#shareBox [data-as]').forEach((b) => { b.onclick = () => { if (share.as !== b.dataset.as || !share.file) { share.as = b.dataset.as; prepare(); } }; });
+  $('#shareCode').oninput = shareLinks;
+  $('#shareCode').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#shareTo').click(); } }; // not Close, the form's own button
+  $$('#shareGet, #shareTo').forEach((link) => {
+    link.onclick = (e) => {
+      if (link.getAttribute('aria-disabled') === 'true') { e.preventDefault(); if (link.id === 'shareTo' && !shareCode()) $('#shareCode').focus(); return; }
+      const [blob, name] = share.file, code = link.id === 'shareTo' && shareCode();
+      give(blob, name);
+      const steps = document.createElement('ol'), step = (...parts) => { const li = document.createElement('li'); li.append(...parts); steps.append(li); };
+      const again = document.createElement('a');
+      Object.assign(again, { href: link.href, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open share2.me' });
+      if (asksToSave) e.preventDefault();
+      step(...(asksToSave ? ['Allow the download, then ', again, '.'] : [`${name} is saved and share2.me is open in a new tab. `, again, ' again if it did not.']));
+      step(`${code ? 'Add' : 'Press the box there and choose'} ${name}${code ? ' there' : ''}. It is in your downloads.`);
+      step(code ? `Check that the page shows the right place for ${code}, then send.` : 'Press Generate Share Code. Keep that page open until the other computer has the file.');
+      $('#shareNext').replaceChildren(steps);
+      $('#shareNext').hidden = false;
+      $('#shareNext').scrollIntoView({ block: 'nearest' });
+    };
   });
 
   // ---------- start ----------

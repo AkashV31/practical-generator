@@ -34,7 +34,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="app/style.css?v=ad9d58c8">
+<link rel="stylesheet" href="app/style.css?v=fec842ad">
 <link rel="stylesheet" href="app/preview.css?v=b1a8f391">
 </head>
 <body>
@@ -68,6 +68,7 @@
       <button id="openPaste" class="btn" title="Fill everything from copied text">Paste<span class="long"> all</span></button>
       <button id="pdf" class="btn primary" title="Looks exactly like the preview"><span class="long">Save as </span>PDF</button>
       <button id="download" class="btn primary" title="In Word, a few lines may move to another page"><span class="long">Download </span>Word</button>
+      <button id="share" class="btn" title="Send the file with share2.me">Share</button>
     </div>
     <div class="sizes" id="sizes" role="group" aria-label="Layout">
       <label class="switch" title="Closes gaps and puts pictures side by side. Pictures, code and the marks table shrink only when that saves a page."><input type="checkbox" data-k="compact"> Fewer pages</label>
@@ -217,12 +218,41 @@
   </form>
 </dialog>
 
+<dialog id="shareBox">
+  <form method="dialog">
+    <h2>Share with share2.me</h2>
+    <div class="shareFile">
+      <div class="tabs" role="group" aria-label="File to share">
+        <button type="button" data-as="pdf" aria-pressed="true">PDF</button>
+        <button type="button" data-as="docx" aria-pressed="false">Word</button>
+      </div>
+      <p id="shareState" role="status"></p>
+    </div>
+    <div class="ways">
+      <section aria-labelledby="wayGet">
+        <h3 id="wayGet">Get a code</h3>
+        <p>share2.me shows a code. Type it on the computer that should get the file.</p>
+        <a id="shareGet" class="btn primary" href="https://share2.me/p2p?mode=send" target="_blank" rel="noopener noreferrer">Save and get a code</a>
+      </section>
+      <section aria-labelledby="wayTo">
+        <h3 id="wayTo">Send to a code</h3>
+        <p>Someone gave you their code. The file goes to them.</p>
+        <input id="shareCode" maxlength="8" placeholder="STY392" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Their share code" aria-describedby="shareWrong">
+        <a id="shareTo" class="btn primary" href="https://share2.me/g2p" target="_blank" rel="noopener noreferrer">Save and send</a>
+        <p id="shareWrong" class="note" role="status"></p>
+      </section>
+    </div>
+    <div id="shareNext" role="status" hidden></div>
+    <menu><button value="cancel" class="btn">Close</button></menu>
+  </form>
+</dialog>
+
 <script src="app/template.js?v=0f3e8a2a"></script>
 <script src="app/fonts.js?v=9303c55b"></script>
 <script src="app/docx.js?v=9ffcd5db"></script>
 <script src="app/preview.js?v=d2db80a6"></script>
 <script src="app/pdf.js?v=72936519"></script>
 <script src="app/parse.js?v=1c618303"></script>
-<script src="app/app.js?v=bb2382d6"></script>
+<script src="app/app.js?v=5af5cbc3"></script>
 </body>
 </html>

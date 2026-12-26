@@ -49,6 +49,15 @@ Turn it off for the roomier college look.
 
 **Visually clean** spreads the document out so that its pages look full, down to the last one. It opens up the lines, the gaps between headings, the ruled lines and the marks table evenly, without adding pages. The page margins are narrower, and the college header, which the template squeezes, is printed in its true shape across the text. Lists line up below their heading, short code stays on one page where the pages allow it, and pictures get a thin edge. Text sizes, pictures and a line spacing you set yourself stay as they are. It works with **Fewer pages** on or off: with both on, the app first finds the fewest pages and then fills them. If the last page has only a few lines on it, the spacing stops before it looks stretched, so that page may keep some empty space.
 
+## Sharing with share2.me
+
+**Share** saves the document as PDF or Word and opens [share2.me](https://share2.me/) at the right page in a new tab. Choose the saved file there; share2.me does not accept files straight from other websites.
+
+- **Get a code** opens its sending page. Press *Generate Share Code* and type that code on the computer that should get the file. Keep the page open until the file has arrived.
+- **Send to a code** opens the inbox of the code you were given, such as `STY392`. The code is not remembered. A code with only numbers is for getting a file, not for sending one.
+
+The app itself uploads nothing: only the file you add on share2.me goes there.
+
 ## Put it on GitHub Pages
 
 1. Create a new **public** repository on GitHub.
